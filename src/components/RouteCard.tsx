@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
-import { CheckpointWeatherCard } from '@/src/components/CheckpointWeatherCard';
+import { useEffect, useState } from 'react';
+import { Eye } from 'lucide-react';
 import { RouteEligibilityBadge } from '@/src/components/RouteEligibilityBadge';
-import { RouteRiskSummary } from '@/src/components/RouteRiskSummary';
+import GlassCard, {
+  type GlassCardSection,
+  type GlassCardStat,
+} from '@/src/components/ui/glass-card';
 import ReadingMorphCard, { type ReadingStat } from '@/src/components/ui/reading-morph-card';
 import type { RouteEligibilityStatus } from '@/src/types/recommendations';
 import type { RiskLevelSlug, RouteRiskSummaryData } from '@/src/types/risk';
@@ -35,6 +37,21 @@ const RISK_SHORT_LABELS: Record<RiskLevelSlug, string> = {
   high: 'High',
   severe: 'Severe',
   no_travel: 'No travel',
+};
+
+const RISK_BADGE_TONES: Record<RiskLevelSlug, NonNullable<GlassCardSection['badgeTone']>> = {
+  low: 'emerald',
+  moderate: 'amber',
+  high: 'orange',
+  severe: 'red',
+  no_travel: 'red',
+};
+
+const ELIGIBILITY_LABELS: Record<RouteEligibilityStatus, string> = {
+  eligible: 'Eligible',
+  ineligible: 'Ineligible (No Travel)',
+  insufficient_weather_data: 'Insufficient Data (<80%)',
+  invalid_route_data: 'Unavailable',
 };
 
 function buildSynopsis(
@@ -109,6 +126,17 @@ export function RouteCard({
   const color = getRouteColor(index);
   const scenes = getRouteScenes(index, weatherSummary, riskSummary, isRecommended);
 
+  useEffect(() => {
+    if (!showDetails) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowDetails(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showDetails]);
+
   const riskValue = isLoadingRisk
     ? '…'
     : riskSummary?.highest_risk
@@ -174,6 +202,141 @@ export function RouteCard({
   const hasErrorState = Boolean(weatherErrorStatus || riskErrorMessage);
   const hasMetaRow = Boolean(eligibility || hasWeatherSection || hasRiskSection);
 
+  // Build detailed sections for the floating GlassCard
+  const glassStats: GlassCardStat[] = [
+    { label: 'Distance', value: route.distance_text },
+    { label: 'Duration', value: route.duration_text },
+    {
+      label: 'Checkpoints',
+      value: isGeneratingCheckpoints
+        ? '…'
+        : checkpointCount !== undefined
+          ? String(checkpointCount)
+          : '—',
+    },
+  ];
+
+  const glassSections: GlassCardSection[] = [];
+
+  if (hasWeatherSection) {
+    if (isLoadingWeather) {
+      glassSections.push({
+        title: 'Route Weather',
+        badge: 'Loading',
+        badgeTone: 'slate',
+        body: 'Retrieving checkpoint weather conditions along this corridor…',
+      });
+    } else if (weatherErrorStatus) {
+      glassSections.push({
+        title: 'Route Weather',
+        badge: weatherErrorStatus === 'configuration_error' ? 'Key missing' : 'Unavailable',
+        badgeTone: 'red',
+        body: weatherErrorMessage ?? 'Weather forecast data is currently unavailable for this route.',
+      });
+    } else if (weatherSummary) {
+      glassSections.push({
+        title: 'Route Weather',
+        badge: `${weatherSummary.available}/${weatherSummary.total_checkpoints} covered`,
+        badgeTone: weatherSummary.available === weatherSummary.total_checkpoints ? 'emerald' : 'amber',
+        body: weatherSummary.overview || undefined,
+        metrics: [
+          {
+            label: 'Max wind',
+            value:
+              weatherSummary.max_wind_mph !== null
+                ? `${weatherSummary.max_wind_mph} mph`
+                : '—',
+          },
+          {
+            label: 'Max wind (kph)',
+            value:
+              weatherSummary.max_wind_kph !== null
+                ? `${weatherSummary.max_wind_kph} kph`
+                : '—',
+          },
+          {
+            label: 'Max precip',
+            value:
+              weatherSummary.max_precip_mm !== null
+                ? `${weatherSummary.max_precip_mm} mm`
+                : '—',
+          },
+          {
+            label: 'Max snow',
+            value:
+              weatherSummary.max_snow_cm !== null
+                ? `${weatherSummary.max_snow_cm} cm`
+                : '—',
+          },
+        ],
+      });
+    }
+  }
+
+  if (hasRiskSection) {
+    if (isLoadingRisk) {
+      glassSections.push({
+        title: 'Risk Assessment',
+        badge: 'Evaluating',
+        badgeTone: 'slate',
+        body: 'Applying load-weight wind, rain, and snow rules across checkpoints…',
+      });
+    } else if (riskErrorMessage) {
+      glassSections.push({
+        title: 'Risk Assessment',
+        badge: 'Unavailable',
+        badgeTone: 'red',
+        body: riskErrorMessage,
+      });
+    } else if (riskSummary) {
+      const highest = riskSummary.highest_risk;
+      glassSections.push({
+        title: 'Risk Assessment',
+        badge: highest ? `${RISK_SHORT_LABELS[highest]} peak` : 'Unavailable',
+        badgeTone: highest ? RISK_BADGE_TONES[highest] : 'slate',
+        body: riskSummary.distance_note || undefined,
+        metrics: [
+          {
+            label: 'Assessed',
+            value: `${riskSummary.assessed_checkpoints}/${riskSummary.total_checkpoints}`,
+          },
+          {
+            label: 'Low / Mod',
+            value: `${riskSummary.low} / ${riskSummary.moderate}`,
+          },
+          {
+            label: 'High / Severe',
+            value: `${riskSummary.high} / ${riskSummary.severe}`,
+          },
+          {
+            label: 'No travel',
+            value: String(riskSummary.no_travel),
+          },
+        ],
+      });
+    }
+  }
+
+  if (eligibility) {
+    glassSections.push({
+      title: 'Recommendation Eligibility',
+      badge: ELIGIBILITY_LABELS[eligibility] ?? eligibility,
+      badgeTone:
+        eligibility === 'eligible'
+          ? 'emerald'
+          : eligibility === 'ineligible'
+            ? 'red'
+            : eligibility === 'insufficient_weather_data'
+              ? 'amber'
+              : 'slate',
+      body: isRecommended
+        ? 'Selected as the safest and most practical route among evaluated alternatives.'
+        : isInformationalAlternative
+          ? 'Displayed for comparison only because it exceeds acceptable risk thresholds.'
+          : 'Evaluated against weather exposure miles and travel time.',
+    });
+  }
+
   return (
     <div className="space-y-2">
       <ReadingMorphCard
@@ -218,50 +381,58 @@ export function RouteCard({
                   {isLoadingWeather || isLoadingRisk
                     ? 'Evaluating weather & risk…'
                     : hasErrorState
-                      ? 'Status details available'
+                      ? 'Weather or risk unavailable'
                       : 'Weather & risk breakdown'}
                 </span>
               )}
             </div>
 
-            {(hasWeatherSection || hasRiskSection) && (
-              <button
-                type="button"
-                onClick={() => setShowDetails((prev) => !prev)}
-                aria-expanded={showDetails}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 rounded"
-              >
-                <span>{showDetails ? 'Hide details' : 'View details'}</span>
-                {showDetails ? (
-                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setShowDetails(true)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            >
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              <span>View details</span>
+            </button>
           </div>
+        </div>
+      )}
 
-          {(showDetails || hasErrorState || isLoadingWeather || isLoadingRisk) && (
-            <div className="mt-1 space-y-2">
-              {hasWeatherSection && (
-                <CheckpointWeatherCard
-                  routeIndex={index}
-                  summary={weatherSummary}
-                  isLoading={isLoadingWeather}
-                  errorStatus={weatherErrorStatus}
-                  errorMessage={weatherErrorMessage}
-                />
-              )}
-              {hasRiskSection && (
-                <RouteRiskSummary
-                  routeIndex={index}
-                  summary={riskSummary}
-                  isLoading={isLoadingRisk}
-                  errorMessage={riskErrorMessage}
-                />
-              )}
-            </div>
-          )}
+      {/* Floating GlassCard overlay when clicking "View details" */}
+      {showDetails && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 sm:p-6 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Route ${index + 1} details`}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setShowDetails(false);
+            }
+          }}
+        >
+          <GlassCard
+            title={`Route ${index + 1}`}
+            subtitle={route.summary || 'Google Routes API driving corridor'}
+            statusLabel={badge}
+            statusTone={badgeTone}
+            emblem={
+              isRecommended
+                ? 'recommended'
+                : isInformationalAlternative
+                  ? 'warning'
+                  : 'route'
+            }
+            stats={glassStats}
+            sections={glassSections}
+            primaryActionLabel={isSelected ? 'Selected on map' : 'Select route'}
+            onPrimaryAction={() => {
+              onSelect(route.route_id);
+              setShowDetails(false);
+            }}
+            onClose={() => setShowDetails(false)}
+          />
         </div>
       )}
     </div>
