@@ -22,29 +22,15 @@ import type {
   WeatherAvailabilityStatus,
 } from '@/src/types/weather';
 
+import {
+  buildDepartureDateTime,
+  getLocalTimezoneOffsetLabel,
+} from '@/src/utils/departureDateTime';
+
 const DEFAULT_DRIVE_NOTICE =
   'Routes use Google Routes API standard DRIVE mode and are not validated for commercial truck height, width, weight, axle, or restricted-road limits.';
 
 const MAPS_JS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
-
-/** Format a datetime-local string (YYYY-MM-DDTHH:mm) with the browser's local timezone offset. */
-function toIsoWithLocalOffset(localValue: string): string | null {
-  const trimmed = localValue.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) {
-    return null;
-  }
-  const offsetMinutes = -date.getTimezoneOffset();
-  const sign = offsetMinutes >= 0 ? '+' : '-';
-  const absMinutes = Math.abs(offsetMinutes);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const offsetStr = `${sign}${pad(Math.floor(absMinutes / 60))}:${pad(absMinutes % 60)}`;
-  const normalized = trimmed.length === 16 ? `${trimmed}:00` : trimmed;
-  return `${normalized}${offsetStr}`;
-}
 
 export function RoutePlannerPage() {
   const [origin, setOrigin] = useState('');
@@ -60,7 +46,9 @@ export function RoutePlannerPage() {
   const [intervalMiles, setIntervalMiles] = useState<CheckpointIntervalMiles>(
     DEFAULT_CHECKPOINT_INTERVAL_MILES,
   );
-  const [departureInput, setDepartureInput] = useState<string>('');
+  const [departureDate, setDepartureDate] = useState<string>('');
+  const [departureTime, setDepartureTime] = useState<string>('');
+  const [departureValidationError, setDepartureValidationError] = useState<string | null>(null);
   const [checkpointsByRoute, setCheckpointsByRoute] = useState<Record<string, RouteCheckpoints>>({});
   const [isGeneratingCheckpoints, setIsGeneratingCheckpoints] = useState(false);
   const [checkpointError, setCheckpointError] = useState<string | null>(null);
@@ -163,7 +151,8 @@ export function RoutePlannerPage() {
     async (
       targetRoutes: RouteOption[],
       interval: CheckpointIntervalMiles,
-      localDeparture: string,
+      dateValue: string,
+      timeValue: string,
     ) => {
       if (targetRoutes.length === 0) {
         setCheckpointsByRoute({});
@@ -173,6 +162,14 @@ export function RoutePlannerPage() {
         return;
       }
 
+      const departure = buildDepartureDateTime(dateValue, timeValue);
+      if (departure.status === 'incomplete' || departure.status === 'invalid') {
+        // Do not silently send null arrival times when the user supplied a partial/invalid datetime.
+        setDepartureValidationError(departure.errorMessage);
+        return;
+      }
+
+      setDepartureValidationError(null);
       const requestId = ++requestCounterRef.current;
       setIsGeneratingCheckpoints(true);
       setCheckpointError(null);
@@ -196,7 +193,7 @@ export function RoutePlannerPage() {
           duration_seconds: r.duration_seconds,
         })),
         interval_miles: interval,
-        departure_datetime: toIsoWithLocalOffset(localDeparture),
+        departure_datetime: departure.isoString,
       });
 
       // Ignore stale responses if the user changed interval or re-searched.
@@ -232,21 +229,30 @@ export function RoutePlannerPage() {
     [runWeatherFetch],
   );
 
-  // Regenerate checkpoints when interval or departure time changes while routes are displayed.
+  // Validate departure date/time and regenerate checkpoints whenever interval, date, or time changes.
   const isInitialMountRef = useRef(true);
   useEffect(() => {
     if (isInitialMountRef.current) {
       isInitialMountRef.current = false;
       return;
     }
+
+    const departure = buildDepartureDateTime(departureDate, departureTime);
+    if (departure.status === 'incomplete' || departure.status === 'invalid') {
+      setDepartureValidationError(departure.errorMessage);
+      return;
+    }
+
+    setDepartureValidationError(null);
+
     if (routes.length === 0) {
       return;
     }
     const timer = window.setTimeout(() => {
-      void runCheckpointGeneration(routes, intervalMiles, departureInput);
+      void runCheckpointGeneration(routes, intervalMiles, departureDate, departureTime);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [departureInput, intervalMiles, routes, runCheckpointGeneration]);
+  }, [departureDate, departureTime, intervalMiles, routes, runCheckpointGeneration]);
 
   const handleSelectRoute = useCallback((routeId: string) => {
     setSelectedRouteId(routeId);
@@ -275,6 +281,14 @@ export function RoutePlannerPage() {
       setErrorMessage('Destination must be different from the origin.');
       return;
     }
+
+    const departure = buildDepartureDateTime(departureDate, departureTime);
+    if (departure.status === 'incomplete' || departure.status === 'invalid') {
+      setErrorMessage(null);
+      setDepartureValidationError(departure.errorMessage);
+      return;
+    }
+    setDepartureValidationError(null);
 
     setIsLoading(true);
     setErrorMessage(null);
@@ -318,6 +332,8 @@ export function RoutePlannerPage() {
   const selectedRouteCheckpoints = selectedRouteId
     ? checkpointsByRoute[selectedRouteId]?.checkpoints ?? []
     : [];
+  const departureState = buildDepartureDateTime(departureDate, departureTime);
+  const localOffsetLabel = departureState.offsetLabel ?? getLocalTimezoneOffsetLabel();
 
   const plannerContent = (
     <div className="space-y-6">
@@ -399,35 +415,78 @@ export function RoutePlannerPage() {
             </div>
 
             {/* Optional Departure Date & Time for proportional ETA estimation */}
-            <div className="space-y-1.5">
-              <label
-                htmlFor="departure-datetime-input"
-                className="text-xs font-medium text-slate-700 flex items-center gap-1.5"
-              >
-                <CalendarClock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                <span>Departure date &amp; time (optional)</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="departure-datetime-input"
-                  type="datetime-local"
-                  value={departureInput}
-                  onChange={(e) => setDepartureInput(e.target.value)}
-                  disabled={isLoading}
-                  className="w-full h-9 px-3 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
-                />
-                {departureInput && (
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700 flex items-center gap-1.5">
+                  <CalendarClock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                  <span>Departure date &amp; time (optional)</span>
+                </span>
+                {(departureDate || departureTime) && (
                   <button
                     type="button"
-                    onClick={() => setDepartureInput('')}
-                    className="h-9 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => {
+                      setDepartureDate('');
+                      setDepartureTime('');
+                      setDepartureValidationError(null);
+                    }}
+                    disabled={isLoading}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
                   >
                     Clear
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500">
-                Required only to estimate checkpoint arrival times.
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="departure-date-input"
+                    className="text-[11px] font-medium text-slate-600 block"
+                  >
+                    Departure date
+                  </label>
+                  <input
+                    id="departure-date-input"
+                    type="date"
+                    value={departureDate}
+                    onChange={(e) => setDepartureDate(e.target.value)}
+                    disabled={isLoading}
+                    aria-invalid={Boolean(departureValidationError && !departureDate)}
+                    aria-describedby={departureValidationError ? 'departure-validation-error' : 'departure-helper-text'}
+                    className="w-full h-9 px-2.5 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="departure-time-input"
+                    className="text-[11px] font-medium text-slate-600 block"
+                  >
+                    Departure time
+                  </label>
+                  <input
+                    id="departure-time-input"
+                    type="time"
+                    step={60}
+                    value={departureTime}
+                    onChange={(e) => setDepartureTime(e.target.value)}
+                    disabled={isLoading}
+                    aria-invalid={Boolean(departureValidationError && !departureTime)}
+                    aria-describedby={departureValidationError ? 'departure-validation-error' : 'departure-helper-text'}
+                    className="w-full h-9 px-2.5 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                </div>
+              </div>
+              {departureValidationError && (
+                <div
+                  id="departure-validation-error"
+                  role="alert"
+                  className="bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-amber-900"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="leading-snug">{departureValidationError}</p>
+                </div>
+              )}
+              <p id="departure-helper-text" className="text-[11px] text-slate-500">
+                Local timezone: <span className="font-mono">{localOffsetLabel}</span>. Required to estimate checkpoint ETAs and match hourly weather.
               </p>
             </div>
 
@@ -519,14 +578,14 @@ export function RoutePlannerPage() {
               {etaNotice && !isGeneratingCheckpoints && (
                 <div
                   className={`rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs border ${
-                    departureInput
+                    departureState.status === 'valid'
                       ? 'bg-slate-50 border-slate-200 text-slate-600'
                       : 'bg-amber-50 border-amber-200 text-amber-900'
                   }`}
                 >
                   <Info
                     className={`h-4 w-4 shrink-0 mt-0.5 ${
-                      departureInput ? 'text-slate-500' : 'text-amber-700'
+                      departureState.status === 'valid' ? 'text-slate-500' : 'text-amber-700'
                     }`}
                     aria-hidden="true"
                   />
