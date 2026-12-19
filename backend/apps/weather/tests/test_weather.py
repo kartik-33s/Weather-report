@@ -424,7 +424,7 @@ class WeatherServiceAndApiTests(SimpleTestCase):
         self.assertTrue(ok_resp.data["checkpoints"][0]["estimated_arrival_time"].endswith("+05:30"))
         self.assertTrue(ok_resp.data["checkpoints"][1]["weather"]["weather_time"].endswith("+05:30"))
 
-        # Missing API key returns 503 cleanly without breaking existing routing endpoints
+        # Missing API key returns 503 cleanly even when cache is warm and multiple checkpoints are sent
         with override_settings(WEATHERAPI_KEY=""):
             missing_resp = self.client.post(
                 "/api/weather/route/",
@@ -437,11 +437,52 @@ class WeatherServiceAndApiTests(SimpleTestCase):
                             "longitude": 76.5363,
                             "distance_from_start_miles": 0,
                             "estimated_arrival_time": now_ist.isoformat(),
-                        }
+                        },
+                        {
+                            "checkpoint_id": "route_1_cp_002",
+                            "latitude": 31.95,
+                            "longitude": 76.40,
+                            "distance_from_start_miles": 25,
+                            "estimated_arrival_time": (now_ist + timedelta(hours=2)).isoformat(),
+                        },
                     ],
                 },
                 format="json",
             )
         self.assertEqual(missing_resp.status_code, 503)
+        self.assertFalse(missing_resp.data["success"])
         self.assertEqual(missing_resp.data["code"], "API_KEY_MISSING")
         self.assertEqual(missing_resp.data["weather_status"], "configuration_error")
+        self.assertEqual(missing_resp.data["checkpoints"], [])
+
+    @override_settings(WEATHERAPI_KEY="   ")
+    def test_missing_or_blank_api_key_returns_503_for_multiple_checkpoints(self) -> None:
+        now_ist = datetime.now(IST).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        response = self.client.post(
+            "/api/weather/route/",
+            data={
+                "route_id": "route_blank_key",
+                "checkpoints": [
+                    {
+                        "checkpoint_id": "route_blank_key_cp_001",
+                        "latitude": 32.1109,
+                        "longitude": 76.5363,
+                        "distance_from_start_miles": 0,
+                        "estimated_arrival_time": now_ist.isoformat(),
+                    },
+                    {
+                        "checkpoint_id": "route_blank_key_cp_002",
+                        "latitude": 31.95,
+                        "longitude": 76.40,
+                        "distance_from_start_miles": 25,
+                        "estimated_arrival_time": (now_ist + timedelta(hours=2)).isoformat(),
+                    },
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.data["success"])
+        self.assertEqual(response.data["code"], "API_KEY_MISSING")
+        self.assertEqual(response.data["weather_status"], "configuration_error")
+        self.assertEqual(response.data["checkpoints"], [])

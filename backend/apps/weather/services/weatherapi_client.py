@@ -46,6 +46,20 @@ def _get_api_key() -> str:
     return str(getattr(settings, "WEATHERAPI_KEY", "") or "").strip()
 
 
+def ensure_api_key() -> str:
+    """Return configured WEATHERAPI_KEY or raise a 503 configuration error."""
+    api_key = _get_api_key()
+    if not api_key:
+        raise WeatherApiClientError(
+            "Weather integration is not configured. Set WEATHERAPI_KEY in backend/.env.",
+            error_code="API_KEY_MISSING",
+            status_code=503,
+            is_config_error=True,
+            is_fatal=True,
+        )
+    return api_key
+
+
 def _parse_provider_error(http_status: int, raw_body: bytes) -> WeatherApiClientError:
     """Map WeatherAPI HTTP and JSON error codes to safe client-facing exceptions."""
     provider_code: int | None = None
@@ -114,15 +128,7 @@ def fetch_forecast(latitude: float, longitude: float, days: int = 3) -> Dict[str
 
     Clamps `days` to WeatherAPI's documented [1, 14] range and never prints or logs the key.
     """
-    api_key = _get_api_key()
-    if not api_key:
-        raise WeatherApiClientError(
-            "Weather integration is not configured. Set WEATHERAPI_KEY in backend/.env.",
-            error_code="API_KEY_MISSING",
-            status_code=503,
-            is_config_error=True,
-            is_fatal=True,
-        )
+    api_key = ensure_api_key()
 
     base_url = str(getattr(settings, "WEATHERAPI_BASE_URL", DEFAULT_WEATHERAPI_BASE_URL)).rstrip("/")
     timeout_seconds = float(
