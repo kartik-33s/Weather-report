@@ -1,6 +1,9 @@
 import axios from 'axios';
 import { apiClient } from '@/src/services/apiClient';
 import type {
+  RouteForecastApiResponse,
+  RouteForecastFetchResult,
+  RouteForecastRequest,
   RouteWeatherApiResponse,
   RouteWeatherFetchResult,
   RouteWeatherRequest,
@@ -60,6 +63,81 @@ export async function fetchRouteWeather(
       checkpoints: [],
       errorStatus: 'api_error',
       errorMessage: 'Unexpected error occurred while retrieving route weather.',
+      errorCode: null,
+      httpStatus: null,
+    };
+  }
+}
+
+/**
+ * Call backend POST /api/weather/route-forecast/ for Phase 7 0-48h slider visualization.
+ * Reuses server-side coordinate-grid cache so slider changes avoid redundant upstream calls.
+ */
+export async function fetchRouteForecast(
+  request: RouteForecastRequest,
+): Promise<RouteForecastFetchResult> {
+  try {
+    const response = await apiClient.post<RouteForecastApiResponse>(
+      '/api/weather/route-forecast/',
+      request,
+      { timeout: 25000 },
+    );
+    const data = response.data;
+
+    return {
+      success: Boolean(data?.success),
+      routeId: data?.route_id ?? request.route_id,
+      departureDatetime: data?.departure_datetime ?? request.departure_datetime,
+      forecastOffsetHours: data?.forecast_offset_hours ?? request.forecast_offset_hours,
+      forecastTime: data?.forecast_time ?? null,
+      cacheHits: data?.cache_hits ?? 0,
+      upstreamCalls: data?.upstream_calls ?? 0,
+      summary: data?.weather_summary ?? null,
+      checkpoints: Array.isArray(data?.checkpoints) ? data.checkpoints : [],
+      errorStatus: data?.success ? null : data?.weather_status ?? 'api_error',
+      errorMessage: data?.success ? null : data?.error ?? 'Unable to retrieve route forecast.',
+      errorCode: data?.code ?? null,
+      httpStatus: response.status,
+    };
+  } catch (error: unknown) {
+    if (axios.isAxiosError<RouteForecastApiResponse>(error)) {
+      const body = error.response?.data;
+      const fallbackMessage =
+        error.code === 'ECONNABORTED'
+          ? 'Forecast request timed out. Please try again.'
+          : 'Unable to reach the forecast service.';
+
+      return {
+        success: false,
+        routeId: request.route_id,
+        departureDatetime: request.departure_datetime,
+        forecastOffsetHours: request.forecast_offset_hours,
+        forecastTime: null,
+        cacheHits: 0,
+        upstreamCalls: 0,
+        summary: null,
+        checkpoints: [],
+        errorStatus:
+          body?.weather_status ??
+          (error.response?.status === 503 ? 'configuration_error' : 'api_error'),
+        errorMessage: body?.error ?? fallbackMessage,
+        errorCode: body?.code ?? null,
+        httpStatus: error.response?.status ?? null,
+      };
+    }
+
+    return {
+      success: false,
+      routeId: request.route_id,
+      departureDatetime: request.departure_datetime,
+      forecastOffsetHours: request.forecast_offset_hours,
+      forecastTime: null,
+      cacheHits: 0,
+      upstreamCalls: 0,
+      summary: null,
+      checkpoints: [],
+      errorStatus: 'api_error',
+      errorMessage: 'Unexpected error occurred while retrieving route forecast.',
       errorCode: null,
       httpStatus: null,
     };

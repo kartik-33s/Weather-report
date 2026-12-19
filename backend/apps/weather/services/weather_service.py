@@ -24,6 +24,8 @@ from apps.weather.services.weatherapi_client import (
 DEFAULT_CACHE_TTL_SECONDS = 1800
 DEFAULT_MAX_FORECAST_DAYS = 14
 MAX_MATCH_DELTA_SECONDS = 3600
+MIN_FORECAST_OFFSET_HOURS = 0
+MAX_FORECAST_OFFSET_HOURS = 48
 
 
 def _safe_float(value: Any) -> Optional[float]:
@@ -240,27 +242,50 @@ def _build_weather_summary(checkpoint_results: List[Dict[str, Any]]) -> Dict[str
     }
 
 
+def _lookup_cached_forecast(
+    lat: float,
+    lng: float,
+    min_days: int,
+    local_cache: Dict[str, Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """
+    Reuse a cached WeatherAPI forecast covering at least `min_days` for the cell.
+
+    Allows moving the 0-48h slider or switching hours without issuing redundant
+    upstream requests when a sufficient multi-day payload is already cached.
+    """
+    for candidate_days in range(min_days, 15):
+        key = _cache_key(lat, lng, candidate_days)
+        if key in local_cache:
+            return local_cache[key]
+        cached_payload = cache.get(key)
+        if isinstance(cached_payload, dict):
+            local_cache[key] = cached_payload
+            return cached_payload
+    return None
+
+
 def _fetch_forecast_cached(
     lat: float,
     lng: float,
     days: int,
     local_cache: Dict[str, Dict[str, Any]],
     cache_ttl_seconds: int,
-) -> Dict[str, Any]:
-    """Fetch WeatherAPI forecast using in-request dedup + Django cache backend."""
+) -> Tuple[Dict[str, Any], bool]:
+    """
+    Fetch WeatherAPI forecast using in-request dedup + Django cache backend.
+
+    Returns (payload, was_cache_hit).
+    """
+    cached_payload = _lookup_cached_forecast(lat, lng, days, local_cache)
+    if cached_payload is not None:
+        return cached_payload, True
+
     key = _cache_key(lat, lng, days)
-    if key in local_cache:
-        return local_cache[key]
-
-    cached_payload = cache.get(key)
-    if isinstance(cached_payload, dict):
-        local_cache[key] = cached_payload
-        return cached_payload
-
     payload = fetch_forecast(latitude=lat, longitude=lng, days=days)
     local_cache[key] = payload
     cache.set(key, payload, timeout=cache_ttl_seconds)
-    return payload
+    return payload, False
 
 
 def get_route_weather(
@@ -347,7 +372,7 @@ def get_route_weather(
         request_days = planned_days_by_cell.get(cell, days_needed)
 
         try:
-            payload = _fetch_forecast_cached(
+            payload, _ = _fetch_forecast_cached(
                 lat=float(cp["latitude"]),
                 lng=float(cp["longitude"]),
                 days=request_days,
@@ -390,6 +415,147 @@ def get_route_weather(
 
     return {
         "route_id": route_id,
+        "weather_summary": _build_weather_summary(results),
+        "checkpoints": results,
+    }
+
+
+def get_route_forecast(
+    route_id: str,
+    checkpoints: List[Dict[str, Any]],
+    departure_datetime: datetime,
+    forecast_offset_hours: int,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Retrieve normalized weather for every checkpoint at departure_datetime + offset.
+
+    Keeps the Phase 7 forecast timeline separate from checkpoint arrival ETAs,
+    preserves departure_datetime's original timezone offset, matches hourly entries
+    via UTC epoch, and prefetches up to the 48-hour slider horizon (when within
+    provider limits) so subsequent slider changes reuse cached responses.
+    """
+    ensure_api_key()
+
+    current_utc = now_utc.astimezone(timezone.utc) if now_utc else datetime.now(timezone.utc)
+    max_forecast_days = max(
+        1,
+        min(14, int(getattr(settings, "WEATHERAPI_MAX_FORECAST_DAYS", DEFAULT_MAX_FORECAST_DAYS))),
+    )
+    cache_ttl_seconds = max(
+        0,
+        int(getattr(settings, "WEATHERAPI_CACHE_TTL_SECONDS", DEFAULT_CACHE_TTL_SECONDS)),
+    )
+
+    if (
+        isinstance(forecast_offset_hours, bool)
+        or not isinstance(forecast_offset_hours, int)
+        or forecast_offset_hours < MIN_FORECAST_OFFSET_HOURS
+        or forecast_offset_hours > MAX_FORECAST_OFFSET_HOURS
+    ):
+        raise ValueError(
+            f"forecast_offset_hours must be an integer between {MIN_FORECAST_OFFSET_HOURS} and {MAX_FORECAST_OFFSET_HOURS}."
+        )
+
+    forecast_target_dt = departure_datetime + timedelta(hours=forecast_offset_hours)
+    days_needed, unavailable_reason = _required_forecast_days(
+        forecast_target_dt, current_utc, max_forecast_days
+    )
+
+    # Plan a prefetch horizon covering up to +48h from departure when within max_forecast_days
+    # so moving the slider from 0h to 48h reuses the same cached forecast payload.
+    prefetch_days = days_needed
+    if days_needed is not None:
+        max_slider_dt = departure_datetime + timedelta(hours=MAX_FORECAST_OFFSET_HOURS)
+        slider_days, _ = _required_forecast_days(max_slider_dt, current_utc, max_forecast_days)
+        if slider_days is not None:
+            prefetch_days = max(days_needed, slider_days)
+        else:
+            max_possible_delta = (max_slider_dt.astimezone(timezone.utc).date() - current_utc.date()).days
+            if max_possible_delta >= 0:
+                prefetch_days = max(days_needed, min(max_forecast_days, max_possible_delta + 1))
+
+    local_cache: Dict[str, Dict[str, Any]] = {}
+    results: List[Dict[str, Any]] = []
+    cache_hits = 0
+    upstream_calls = 0
+
+    for cp in checkpoints:
+        arrival_dt: Optional[datetime] = cp.get("estimated_arrival_time")
+        base_entry: Dict[str, Any] = {
+            "checkpoint_id": cp["checkpoint_id"],
+            "latitude": cp["latitude"],
+            "longitude": cp["longitude"],
+            "distance_from_start_miles": cp["distance_from_start_miles"],
+            "estimated_arrival_time": arrival_dt.isoformat() if isinstance(arrival_dt, datetime) else None,
+            "forecast_time": forecast_target_dt.isoformat(),
+        }
+
+        if days_needed is None or prefetch_days is None:
+            results.append(
+                {
+                    **base_entry,
+                    "weather_status": "forecast_unavailable",
+                    "weather": None,
+                    "message": unavailable_reason
+                    or "Forecast is not available for the selected forecast time.",
+                }
+            )
+            continue
+
+        try:
+            payload, was_hit = _fetch_forecast_cached(
+                lat=float(cp["latitude"]),
+                lng=float(cp["longitude"]),
+                days=prefetch_days,
+                local_cache=local_cache,
+                cache_ttl_seconds=cache_ttl_seconds,
+            )
+            if was_hit:
+                cache_hits += 1
+            else:
+                upstream_calls += 1
+        except WeatherApiClientError as exc:
+            if exc.is_fatal:
+                raise
+            results.append(
+                {
+                    **base_entry,
+                    "weather_status": "api_error",
+                    "weather": None,
+                    "message": exc.message,
+                }
+            )
+            continue
+
+        matched_hour = match_forecast_hour(payload, forecast_target_dt)
+        if matched_hour is None:
+            results.append(
+                {
+                    **base_entry,
+                    "weather_status": "forecast_unavailable",
+                    "weather": None,
+                    "message": "Forecast Unavailable: provider did not return an hourly entry for the selected forecast time.",
+                }
+            )
+            continue
+
+        results.append(
+            {
+                **base_entry,
+                "weather_status": "available",
+                "weather": normalize_hour_weather(matched_hour, forecast_target_dt),
+                "message": None,
+            }
+        )
+
+    return {
+        "route_id": route_id,
+        "departure_datetime": departure_datetime.isoformat(),
+        "forecast_offset_hours": forecast_offset_hours,
+        "forecast_time": forecast_target_dt.isoformat(),
+        "cache_hits": cache_hits,
+        "upstream_calls": upstream_calls,
         "weather_summary": _build_weather_summary(results),
         "checkpoints": results,
     }

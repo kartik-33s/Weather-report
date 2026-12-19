@@ -111,3 +111,44 @@ class RouteWeatherSummarySerializer(serializers.Serializer):
     max_precip_mm = serializers.FloatField(allow_null=True)
     max_snow_cm = serializers.FloatField(allow_null=True)
     overview = serializers.CharField()
+
+
+class StrictForecastOffsetField(serializers.IntegerField):
+    """Integer field rejecting booleans, floats, and numeric strings with decimals."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if isinstance(data, bool):
+            raise serializers.ValidationError("forecast_offset_hours must be an integer between 0 and 48.")
+        if isinstance(data, float):
+            raise serializers.ValidationError("forecast_offset_hours must be a whole integer between 0 and 48.")
+        if isinstance(data, str) and "." in data:
+            raise serializers.ValidationError("forecast_offset_hours must be a whole integer between 0 and 48.")
+        return super().to_internal_value(data)
+
+
+class RouteForecastRequestSerializer(serializers.Serializer):
+    """Validates POST /api/weather/route-forecast/ request payloads for Phase 7."""
+
+    route_id = serializers.CharField(min_length=1, max_length=64, trim_whitespace=True)
+    departure_datetime = OffsetPreservingDateTimeField(required=True, allow_null=False)
+    forecast_offset_hours = StrictForecastOffsetField(min_value=0, max_value=48, required=True)
+    checkpoints = WeatherCheckpointInputSerializer(
+        many=True, allow_empty=False, max_length=200
+    )
+
+    def validate_checkpoints(self, checkpoints: list[dict]) -> list[dict]:
+        seen_ids: set[str] = set()
+        for cp in checkpoints:
+            cp_id = cp["checkpoint_id"]
+            if cp_id in seen_ids:
+                raise serializers.ValidationError(
+                    f"Duplicate checkpoint_id '{cp_id}' is not allowed in the same request."
+                )
+            seen_ids.add(cp_id)
+        return checkpoints
+
+
+class ForecastCheckpointWeatherResultSerializer(CheckpointWeatherResultSerializer):
+    """Extends checkpoint weather result with the selected Phase 7 forecast timestamp."""
+
+    forecast_time = serializers.CharField()

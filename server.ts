@@ -1009,6 +1009,382 @@ async function createServer(): Promise<void> {
   app.post('/api/weather/route', handleRouteWeather);
   app.post('/api/weather/route/', handleRouteWeather);
 
+  // Cloud preview handler for POST /api/weather/route-forecast/ (mirrors Django RouteForecastView).
+  const lookupSufficientCachedForecast = (
+    cell: string,
+    minDays: number,
+    localCache: Map<string, Record<string, unknown>>,
+  ): Record<string, unknown> | undefined => {
+    const now = Date.now();
+    for (let candidate = minDays; candidate <= 14; candidate += 1) {
+      const key = `${cell}:d${candidate}`;
+      const local = localCache.get(key);
+      if (local) return local;
+      const cached = weatherCache.get(key);
+      if (cached && cached.expiresAt > now) {
+        localCache.set(key, cached.payload);
+        return cached.payload;
+      }
+    }
+    return undefined;
+  };
+
+  const handleRouteForecast = async (req: Request, res: Response): Promise<void> => {
+    const body = req.body as {
+      route_id?: unknown;
+      departure_datetime?: unknown;
+      forecast_offset_hours?: unknown;
+      checkpoints?: unknown;
+    };
+
+    const routeId = typeof body?.route_id === 'string' ? body.route_id.trim() : '';
+    const rawDep = typeof body?.departure_datetime === 'string' ? body.departure_datetime.trim() : '';
+    const rawOffset = body?.forecast_offset_hours;
+    const rawCheckpoints = Array.isArray(body?.checkpoints) ? body.checkpoints : null;
+
+    if (!routeId || !rawCheckpoints || rawCheckpoints.length === 0 || rawCheckpoints.length > 200) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid route forecast request. Provide route_id and 1–200 checkpoints.',
+        checkpoints: [],
+      });
+      return;
+    }
+
+    if (!rawDep || !/(Z|z|[+-]\d{2}:\d{2})$/.test(rawDep)) {
+      res.status(400).json({
+        success: false,
+        error: 'departure_datetime must be a valid ISO-8601 timestamp with timezone offset.',
+        checkpoints: [],
+      });
+      return;
+    }
+    const departureMs = Date.parse(rawDep);
+    if (Number.isNaN(departureMs)) {
+      res.status(400).json({
+        success: false,
+        error: 'departure_datetime is not a valid date/time.',
+        checkpoints: [],
+      });
+      return;
+    }
+
+    if (
+      typeof rawOffset !== 'number' ||
+      !Number.isInteger(rawOffset) ||
+      rawOffset < 0 ||
+      rawOffset > 48
+    ) {
+      res.status(400).json({
+        success: false,
+        error: 'forecast_offset_hours must be a whole integer between 0 and 48.',
+        checkpoints: [],
+      });
+      return;
+    }
+
+    const parsedCheckpoints: Array<{
+      checkpoint_id: string;
+      latitude: number;
+      longitude: number;
+      distance_from_start_miles: number;
+      estimated_arrival_time: string | null;
+    }> = [];
+    const seenIds = new Set<string>();
+
+    for (const item of rawCheckpoints) {
+      if (!item || typeof item !== 'object') {
+        res.status(400).json({ success: false, error: 'Each checkpoint must be an object.', checkpoints: [] });
+        return;
+      }
+      const c = item as Record<string, unknown>;
+      const cpId = typeof c.checkpoint_id === 'string' ? c.checkpoint_id.trim() : '';
+      const lat = typeof c.latitude === 'number' ? c.latitude : NaN;
+      const lng = typeof c.longitude === 'number' ? c.longitude : NaN;
+      const distRaw =
+        c.distance_from_start_miles !== undefined ? c.distance_from_start_miles : c.distance_from_origin_miles;
+      const dist = typeof distRaw === 'number' ? distRaw : NaN;
+      const etaRaw = c.estimated_arrival_time;
+
+      if (
+        !cpId ||
+        seenIds.has(cpId) ||
+        !Number.isFinite(lat) ||
+        lat < -90 ||
+        lat > 90 ||
+        !Number.isFinite(lng) ||
+        lng < -180 ||
+        lng > 180 ||
+        !Number.isFinite(dist) ||
+        dist < 0
+      ) {
+        res.status(400).json({ success: false, error: 'Invalid checkpoint fields supplied.', checkpoints: [] });
+        return;
+      }
+      seenIds.add(cpId);
+
+      let etaStr: string | null = null;
+      if (etaRaw !== undefined && etaRaw !== null && etaRaw !== '') {
+        if (typeof etaRaw !== 'string' || Number.isNaN(Date.parse(etaRaw.trim()))) {
+          res.status(400).json({ success: false, error: 'Invalid estimated_arrival_time.', checkpoints: [] });
+          return;
+        }
+        etaStr = etaRaw.trim();
+      }
+
+      parsedCheckpoints.push({
+        checkpoint_id: cpId,
+        latitude: lat,
+        longitude: lng,
+        distance_from_start_miles: dist,
+        estimated_arrival_time: etaStr,
+      });
+    }
+
+    const apiKey = (process.env.WEATHERAPI_KEY ?? '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        success: false,
+        route_id: routeId,
+        error: 'Weather integration is not configured. Set WEATHERAPI_KEY in backend/.env (or preview secrets).',
+        code: 'API_KEY_MISSING',
+        weather_status: 'configuration_error',
+        checkpoints: [],
+      });
+      return;
+    }
+
+    const forecastTargetMs = departureMs + rawOffset * 3600000;
+    const forecastTargetEpoch = Math.floor(forecastTargetMs / 1000);
+    const forecastTargetIso = formatEpochInOffset(forecastTargetEpoch, rawDep);
+
+    const nowMs = Date.now();
+    const nowUtcDay = Math.floor(nowMs / 86400000);
+
+    let daysNeeded: number | null = null;
+    let unavailableReason: string | null = null;
+    if (forecastTargetMs < nowMs - 3600000) {
+      unavailableReason = 'Forecast is not available because the selected forecast time is in the past.';
+    } else {
+      const targetDay = Math.floor(forecastTargetMs / 86400000);
+      const dayDelta = Math.max(0, targetDay - nowUtcDay);
+      if (dayDelta >= WEATHERAPI_MAX_FORECAST_DAYS) {
+        unavailableReason = `Forecast is not available beyond the configured ${WEATHERAPI_MAX_FORECAST_DAYS}-day forecast horizon.`;
+      } else {
+        daysNeeded = Math.max(1, Math.min(14, dayDelta + 1));
+      }
+    }
+
+    let prefetchDays = daysNeeded;
+    if (daysNeeded !== null) {
+      const maxSliderMs = departureMs + 48 * 3600000;
+      const maxSliderDay = Math.floor(maxSliderMs / 86400000);
+      const sliderDelta = Math.max(0, maxSliderDay - nowUtcDay);
+      prefetchDays = Math.max(daysNeeded, Math.min(WEATHERAPI_MAX_FORECAST_DAYS, sliderDelta + 1));
+    }
+
+    const localCache = new Map<string, Record<string, unknown>>();
+    const results: Array<Record<string, unknown>> = [];
+    let cacheHits = 0;
+    let upstreamCalls = 0;
+
+    for (const cp of parsedCheckpoints) {
+      const base = {
+        checkpoint_id: cp.checkpoint_id,
+        latitude: cp.latitude,
+        longitude: cp.longitude,
+        distance_from_start_miles: cp.distance_from_start_miles,
+        estimated_arrival_time: cp.estimated_arrival_time,
+        forecast_time: forecastTargetIso,
+      };
+
+      if (daysNeeded === null || prefetchDays === null) {
+        results.push({
+          ...base,
+          weather_status: 'forecast_unavailable',
+          weather: null,
+          message: unavailableReason ?? 'Forecast is not available for the selected forecast time.',
+        });
+        continue;
+      }
+
+      const cell = `${cp.latitude.toFixed(2)}:${cp.longitude.toFixed(2)}`;
+      let payload = lookupSufficientCachedForecast(cell, prefetchDays, localCache);
+      if (payload) {
+        cacheHits += 1;
+      } else {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), WEATHERAPI_TIMEOUT_MS);
+        try {
+          const url = new URL(`${WEATHERAPI_BASE_URL}/forecast.json`);
+          url.searchParams.set('key', apiKey);
+          url.searchParams.set('q', `${cp.latitude.toFixed(4)},${cp.longitude.toFixed(4)}`);
+          url.searchParams.set('days', String(prefetchDays));
+          url.searchParams.set('aqi', 'no');
+          url.searchParams.set('alerts', 'no');
+
+          const upstream = await fetch(url.toString(), { signal: controller.signal });
+          if (!upstream.ok) {
+            let providerCode: number | undefined;
+            try {
+              const errJson = (await upstream.json()) as { error?: { code?: number } };
+              providerCode = errJson?.error?.code;
+            } catch {
+              providerCode = undefined;
+            }
+            console.warn(`WeatherAPI forecast returned HTTP ${upstream.status} (code=${providerCode ?? 'UNKNOWN'})`);
+            if (providerCode === 1002 || providerCode === 2006 || upstream.status === 401) {
+              res.status(502).json({
+                success: false,
+                route_id: routeId,
+                error: 'WeatherAPI key is invalid or unauthorized. Verify WEATHERAPI_KEY.',
+                code: 'INVALID_API_KEY',
+                weather_status: 'configuration_error',
+                checkpoints: [],
+              });
+              return;
+            }
+            if (providerCode === 2007 || upstream.status === 429) {
+              res.status(429).json({
+                success: false,
+                route_id: routeId,
+                error: 'WeatherAPI rate limit or monthly quota exceeded. Please try again later.',
+                code: 'RATE_LIMITED',
+                weather_status: 'api_error',
+                checkpoints: [],
+              });
+              return;
+            }
+            results.push({
+              ...base,
+              weather_status: 'api_error',
+              weather: null,
+              message: 'WeatherAPI is temporarily unavailable for this checkpoint.',
+            });
+            continue;
+          }
+          payload = (await upstream.json()) as Record<string, unknown>;
+          const cacheKey = `${cell}:d${prefetchDays}`;
+          localCache.set(cacheKey, payload);
+          weatherCache.set(cacheKey, { expiresAt: Date.now() + WEATHERAPI_CACHE_TTL_MS, payload });
+          upstreamCalls += 1;
+        } catch {
+          results.push({
+            ...base,
+            weather_status: 'api_error',
+            weather: null,
+            message: 'Unable to reach WeatherAPI for this checkpoint.',
+          });
+          continue;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      const forecastObj = payload.forecast as { forecastday?: Array<{ hour?: Array<Record<string, unknown>> }> } | undefined;
+      let bestHour: Record<string, unknown> | null = null;
+      let bestDelta = Infinity;
+      for (const day of forecastObj?.forecastday ?? []) {
+        for (const hr of day.hour ?? []) {
+          const ep = typeof hr.time_epoch === 'number' ? hr.time_epoch : NaN;
+          if (!Number.isFinite(ep)) continue;
+          const delta = Math.abs(ep - forecastTargetEpoch);
+          if (delta < bestDelta) {
+            bestDelta = delta;
+            bestHour = hr;
+          }
+        }
+      }
+
+      if (!bestHour || bestDelta > 3600) {
+        results.push({
+          ...base,
+          weather_status: 'forecast_unavailable',
+          weather: null,
+          message: 'Forecast Unavailable: provider did not return an hourly entry for the selected forecast time.',
+        });
+        continue;
+      }
+
+      const condition = (bestHour.condition as Record<string, unknown> | undefined) ?? {};
+      const rawIcon = typeof condition.icon === 'string' ? condition.icon.trim() : '';
+      const iconUrl = rawIcon ? (rawIcon.startsWith('//') ? `https:${rawIcon}` : rawIcon) : null;
+      const isDayVal = bestHour.is_day;
+      const epochVal = typeof bestHour.time_epoch === 'number' ? bestHour.time_epoch : null;
+
+      results.push({
+        ...base,
+        weather_status: 'available',
+        weather: {
+          temperature_c: safeNum(bestHour.temp_c),
+          feelslike_c: safeNum(bestHour.feelslike_c),
+          wind_mph: safeNum(bestHour.wind_mph),
+          wind_kph: safeNum(bestHour.wind_kph),
+          wind_degree: safeInt(bestHour.wind_degree),
+          wind_dir: typeof bestHour.wind_dir === 'string' ? bestHour.wind_dir.trim() || null : null,
+          precip_mm: safeNum(bestHour.precip_mm),
+          precip_in: safeNum(bestHour.precip_in),
+          snow_cm: safeNum(bestHour.snow_cm),
+          chance_of_rain: safeInt(bestHour.chance_of_rain),
+          chance_of_snow: safeInt(bestHour.chance_of_snow),
+          humidity: safeInt(bestHour.humidity),
+          cloud: safeInt(bestHour.cloud),
+          vis_km: safeNum(bestHour.vis_km),
+          gust_mph: safeNum(bestHour.gust_mph),
+          condition_text: typeof condition.text === 'string' ? condition.text.trim() || null : null,
+          condition_icon: iconUrl,
+          is_day: typeof isDayVal === 'number' ? isDayVal === 1 : typeof isDayVal === 'boolean' ? isDayVal : null,
+          weather_time: epochVal !== null ? formatEpochInOffset(epochVal, rawDep) : null,
+        },
+        message: null,
+      });
+    }
+
+    const availableWeather = results
+      .filter((r) => r.weather_status === 'available' && r.weather && typeof r.weather === 'object')
+      .map((r) => r.weather as Record<string, unknown>);
+    const windMphVals = availableWeather.map((w) => w.wind_mph).filter((v): v is number => typeof v === 'number');
+    const windKphVals = availableWeather.map((w) => w.wind_kph).filter((v): v is number => typeof v === 'number');
+    const precipVals = availableWeather.map((w) => w.precip_mm).filter((v): v is number => typeof v === 'number');
+    const snowVals = availableWeather.map((w) => w.snow_cm).filter((v): v is number => typeof v === 'number');
+    const condCounts = new Map<string, number>();
+    for (const w of availableWeather) {
+      if (typeof w.condition_text === 'string' && w.condition_text) {
+        condCounts.set(w.condition_text, (condCounts.get(w.condition_text) ?? 0) + 1);
+      }
+    }
+    const topCond = [...condCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+
+    res.status(200).json({
+      success: true,
+      route_id: routeId,
+      departure_datetime: rawDep,
+      forecast_offset_hours: rawOffset,
+      forecast_time: forecastTargetIso,
+      cache_hits: cacheHits,
+      upstream_calls: upstreamCalls,
+      weather_summary: {
+        total_checkpoints: results.length,
+        available: availableWeather.length,
+        unavailable: results.length - availableWeather.length,
+        max_wind_mph: windMphVals.length ? Math.max(...windMphVals) : null,
+        max_wind_kph: windKphVals.length ? Math.max(...windKphVals) : null,
+        max_precip_mm: precipVals.length ? Math.max(...precipVals) : null,
+        max_snow_cm: snowVals.length ? Math.max(...snowVals) : null,
+        overview:
+          availableWeather.length === 0
+            ? 'Forecast Unavailable for this route at the selected forecast time.'
+            : topCond
+              ? `Mostly ${topCond.toLowerCase()} across ${availableWeather.length} of ${results.length} checkpoints.`
+              : `Forecast retrieved for ${availableWeather.length} of ${results.length} checkpoints.`,
+      },
+      checkpoints: results,
+    });
+  };
+
+  app.post('/api/weather/route-forecast', handleRouteForecast);
+  app.post('/api/weather/route-forecast/', handleRouteForecast);
+
   // Cloud preview handler for POST /api/risk/route/ (mirrors Django apps.risk_engine.views.RouteRiskView).
   type RiskSlug = 'low' | 'moderate' | 'high' | 'severe' | 'no_travel';
   const RISK_ORDER: Record<RiskSlug, number> = { low: 1, moderate: 2, high: 3, severe: 4, no_travel: 5 };

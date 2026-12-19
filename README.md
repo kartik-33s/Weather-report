@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 6: Intelligent Route Recommendation Engine
+# Weather-Aware Truck Routing — Phase 7: Weather Heatmap & 0–48 Hour Forecast Visualization
 
 A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API), and **WeatherAPI.com** (`forecast.json`).
 
-Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Phase 5 adds an independent, explainable weather risk assessment engine (`POST /api/risk/route/`) evaluating wind, rain, snow, and truck load-weight rules across all routes with midpoint distance-exposure summaries. Phase 6 adds a deterministic, rule-based route recommendation engine (`POST /api/recommendations/`) comparing all alternative routes strictly on Phase 5 risk summaries, enforcing an 80% weather-coverage threshold, never recommending a route with `No Travel` exposure as safe, and explaining why each route won or did not. Weather heatmaps, forecast sliders, and live traffic prediction remain deferred.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Phase 5 adds an independent, explainable weather risk assessment engine (`POST /api/risk/route/`) evaluating wind, rain, snow, and truck load-weight rules across all routes with midpoint distance-exposure summaries. Phase 6 adds a deterministic, rule-based route recommendation engine (`POST /api/recommendations/`) comparing all alternative routes strictly on Phase 5 risk summaries with an 80% coverage threshold. Phase 7 adds a risk-colored weather heatmap along the selected route geometry and an interactive 0–48 hour forecast timeline (`POST /api/weather/route-forecast/`) with multi-day cache reuse, explicit forecast-unavailable handling, and side-by-side arrival ETA vs. viewed forecast hour details.
 
 ---
 
@@ -57,9 +57,10 @@ weather-truck-routing/
 │   │   ├── weather/
 │   │   │   ├── services/
 │   │   │   │   ├── weatherapi_client.py      # WeatherAPI.com v1 forecast.json client
-│   │   │   │   └── weather_service.py        # Epoch matching, caching, normalization, summaries
+│   │   │   │   └── weather_service.py        # Epoch matching, caching, normalization, 0-48h forecast
 │   │   │   ├── tests/
-│   │   │   │   └── test_weather.py
+│   │   │   │   ├── test_weather.py
+│   │   │   │   └── test_route_forecast.py    # Phase 7 forecast timeline & cache reuse tests
 │   │   │   ├── apps.py
 │   │   │   ├── models.py
 │   │   │   ├── serializers.py
@@ -217,6 +218,7 @@ To reset the local development database completely, stop Django, delete `backend
 | Route Computation Endpoint | `http://127.0.0.1:8000/api/routes/` |
 | Checkpoint Generation Endpoint | `http://127.0.0.1:8000/api/checkpoints/generate/` |
 | Weather Retrieval Endpoint | `http://127.0.0.1:8000/api/weather/route/` |
+| Forecast Timeline Endpoint | `http://127.0.0.1:8000/api/weather/route-forecast/` |
 | Risk Assessment Endpoint | `http://127.0.0.1:8000/api/risk/route/` |
 | Route Recommendation Endpoint | `http://127.0.0.1:8000/api/recommendations/` |
 | SQLite Database File | `backend/db.sqlite3` |
@@ -690,6 +692,102 @@ python manage.py test apps.recommendations
 python manage.py test
 ```
 
+### `POST /api/weather/route-forecast/` (Phase 7 — Weather Heatmap & 0–48 Hour Forecast Visualization)
+
+Retrieves normalized hourly weather along a route for `departure_datetime + forecast_offset_hours` (`0..48`). Keeps the forecast horizon strictly separate from each checkpoint's proportional `estimated_arrival_time`, preserves the departure timezone offset, reuses cached multi-day coordinate-grid WeatherAPI payloads across slider movements, and never substitutes current weather for missing future hours.
+
+#### Weather Heatmap & Risk Color Scale
+
+- **Low:** Green (`#16A34A`)
+- **Moderate:** Yellow (`#EAB308`)
+- **High:** Orange (`#F97316`)
+- **Severe:** Red (`#DC2626`)
+- **No Travel:** Dark Red (`#7F1D1D`)
+- **Unavailable:** Grey (`#94A3B8`) — missing forecast data is never mapped to Low risk.
+
+The heatmap renders color-coded polyline corridor segments strictly following the decoded road geometry plus adaptive translucent radial circles around checkpoints on the selected route.
+
+#### Forecast Slider (0–48 Hours)
+
+- Range `0..48` hours in 1-hour increments (default `0h`), with `-1h`/`+1h` step buttons and quick jumps (`+0h`, `+12h`, `+24h`, `+36h`, `+48h`).
+- Displays the selected date, local time, and timezone offset.
+- Debounces uncached requests (`200 ms`), cancels stale asynchronous responses, and caches both forecast weather and Phase 5 risk results per `(route, departure, offset[, load])` in client memory so scrubbing cached hours is instant.
+
+#### Example Request
+
+```json
+{
+  "route_id": "route_1",
+  "departure_datetime": "2026-12-20T08:00:00+05:30",
+  "forecast_offset_hours": 12,
+  "checkpoints": [
+    {
+      "checkpoint_id": "route_1_cp_001",
+      "latitude": 32.1109,
+      "longitude": 76.5363,
+      "distance_from_start_miles": 0.0,
+      "estimated_arrival_time": "2026-12-20T08:00:00+05:30"
+    }
+  ]
+}
+```
+
+#### Example Response — `HTTP 200 OK`
+
+```json
+{
+  "success": true,
+  "route_id": "route_1",
+  "departure_datetime": "2026-12-20T08:00:00+05:30",
+  "forecast_offset_hours": 12,
+  "forecast_time": "2026-12-20T20:00:00+05:30",
+  "cache_hits": 1,
+  "upstream_calls": 0,
+  "weather_summary": {
+    "total_checkpoints": 1,
+    "available": 1,
+    "unavailable": 0,
+    "max_wind_mph": 18.0,
+    "max_wind_kph": 29.0,
+    "max_precip_mm": 0.0,
+    "max_snow_cm": 0.0,
+    "overview": "Mostly clear across 1 of 1 checkpoints."
+  },
+  "checkpoints": [
+    {
+      "checkpoint_id": "route_1_cp_001",
+      "latitude": 32.1109,
+      "longitude": 76.5363,
+      "distance_from_start_miles": 0.0,
+      "estimated_arrival_time": "2026-12-20T08:00:00+05:30",
+      "forecast_time": "2026-12-20T20:00:00+05:30",
+      "weather_status": "available",
+      "weather": {
+        "temperature_c": 14.0,
+        "wind_mph": 18.0,
+        "precip_mm": 0.0,
+        "precip_in": 0.0,
+        "snow_cm": 0.0,
+        "condition_text": "Clear",
+        "weather_time": "2026-12-20T20:00:00+05:30"
+      },
+      "message": null
+    }
+  ]
+}
+```
+
+#### Running Phase 7 Tests
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test apps.weather.tests.test_route_forecast
+python manage.py test
+```
+
 ---
 
 ## Troubleshooting
@@ -702,19 +800,20 @@ python manage.py test
 | Browser shows CORS error | Frontend running on an unlisted origin | Add the frontend URL to `CORS_ALLOWED_ORIGINS` in `backend\.env` and restart Django. |
 | `POST /api/routes/` returns `503` | Missing `GOOGLE_MAPS_API_KEY` on server | Set `GOOGLE_MAPS_API_KEY` in `backend/.env` and restart Django. |
 | `POST /api/routes/` returns `403` | Routes API disabled or key restricted | Enable **Routes API** in Google Cloud Console and check API key restrictions/billing. |
-| `POST /api/weather/route/` returns `503` | Missing `WEATHERAPI_KEY` on server | Set `WEATHERAPI_KEY` in `backend/.env` and restart Django. |
-| Checkpoints show `forecast_unavailable` | Arrival time outside forecast horizon or plan limit | WeatherAPI free tier supports ~3 days hourly (`forecast.json` max 14 days on paid plans); past dates and 14–300 day `future.json` (Pro+) are not substituted with current weather. |
+| `POST /api/weather/route/` or `route-forecast/` returns `503` | Missing `WEATHERAPI_KEY` on server | Set `WEATHERAPI_KEY` in `backend/.env` and restart Django. |
+| `POST /api/weather/route-forecast/` returns `400` | Missing/naive `departure_datetime`, offset outside `0..48`, float/boolean offset, or invalid coordinates | Send a timezone-aware ISO-8601 `departure_datetime`, integer `forecast_offset_hours` in `0..48`, and valid unique checkpoints. |
+| Checkpoints show `forecast_unavailable` | Arrival/forecast time outside provider horizon or plan limit | WeatherAPI free tier supports ~3 days hourly (`forecast.json` max 14 days on paid plans); past dates and out-of-range hours are never substituted with current weather. |
 | `POST /api/risk/route/` returns `400` | Invalid or missing `load_weight_lbs` / checkpoint data | Supply a positive numeric `load_weight_lbs` and 1–200 unique checkpoints. |
 | `POST /api/recommendations/` returns `400` | Duplicate `route_id`, negative values, exposure mismatch (`>0.5 mi`), or all routes have `risk_summary: null` | Ensure unique route IDs, non-negative metrics, consistent Phase 5 exposure totals, and at least one assessed route summary. |
 | Autocomplete dropdown stays empty | `Places API (New)` disabled on browser key | Enable **Places API (New)** on `VITE_GOOGLE_MAPS_API_KEY` or type locations manually. |
 
 ---
 
-## Phase 6 Scope & Known Limitations
+## Phase 7 Scope & Known Limitations
 
-- **Active in Phase 6:** Deterministic multi-route comparison, eligibility classification, strict lexicographic risk-first priority, 80% minimum weather coverage threshold, `No Travel` safety exclusion with informational least-risk fallback, rule-based explanations, recommended route banner, comparison matrix, route card badges, and emerald map highlight strictly for verified safe recommendations.
-- **Decision-Support Disclaimer:** Recommendations are deterministic decision support and not a guarantee of road safety. Drivers remain responsible for verifying official advisories, closures, and real-time road conditions.
-- **Forecast Horizon Limitation:** WeatherAPI `forecast.json` covers up to 14 days (typically ~3 days on free plans). Out-of-range checkpoints remain `unavailable` in Phase 5 and lower Phase 6 weather coverage; routes below `80%` coverage are never recommended as safe.
+- **Active in Phase 7:** Risk-colored corridor weather heatmap along the selected route, adaptive checkpoint circles, interactive `0–48h` forecast timeline slider, `POST /api/weather/route-forecast/` with multi-day coordinate-grid cache reuse, client-side memoization, explicit `"Forecast Unavailable"` handling (grey), and checkpoint details showing both `Estimated arrival` and `Forecast viewed (+Xh)`.
+- **Forecast Availability Limitation:** WeatherAPI `forecast.json` covers up to 14 days (typically ~3 days hourly on free plans). If `departure_datetime + offset` falls outside the provider's actual horizon or in the past, checkpoints are marked `forecast_unavailable` (grey) and never substituted with current weather.
 - **ETA & Exposure Approximation:** Checkpoint arrival times use proportional interpolation, and distance-exposure values use midpoint segments derived from actual checkpoint distances.
+- **Decision-Support Disclaimer:** Recommendations and risk heatmaps are deterministic decision support and not a guarantee of road safety. Drivers remain responsible for verifying official advisories, closures, and real-time road conditions.
 - **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**.
-- **Deferred Beyond Phase 6:** Weather heatmaps, 0–48-hour forecast sliders, live traffic prediction, commercial truck restriction validation, automatic rerouting, and external AI/LLM recommendations.
+- **Deferred Beyond Phase 7:** Live traffic prediction, commercial truck restriction validation, automatic rerouting, and external AI/LLM recommendations.

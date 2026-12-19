@@ -16,6 +16,9 @@ interface CheckpointDetailsPanelProps {
   loadWeightLbs?: number | null;
   isLoadingRisk?: boolean;
   routeRiskErrorMessage?: string | null;
+  forecastOffsetHours?: number | null;
+  forecastTimeViewed?: string | null;
+  isForecastMode?: boolean;
   onClose: () => void;
 }
 
@@ -50,6 +53,9 @@ export function CheckpointDetailsPanel({
   loadWeightLbs = null,
   isLoadingRisk = false,
   routeRiskErrorMessage = null,
+  forecastOffsetHours = null,
+  forecastTimeViewed = null,
+  isForecastMode = false,
   onClose,
 }: CheckpointDetailsPanelProps) {
   return (
@@ -93,7 +99,11 @@ export function CheckpointDetailsPanel({
         </button>
       </div>
 
-      <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100 text-xs">
+      <dl
+        className={`grid grid-cols-1 gap-3 pt-3 border-t border-slate-100 text-xs ${
+          forecastTimeViewed ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+        }`}
+      >
         <div className="space-y-0.5">
           <dt className="text-slate-500 flex items-center gap-1">
             <Compass className="h-3.5 w-3.5" aria-hidden="true" />
@@ -127,6 +137,20 @@ export function CheckpointDetailsPanel({
             {formatArrivalDisplay(checkpoint.estimated_arrival_time)}
           </dd>
         </div>
+
+        {forecastTimeViewed && (
+          <div className="space-y-0.5">
+            <dt className="text-slate-500 flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+              <span>
+                Forecast viewed{forecastOffsetHours !== null ? ` (+${forecastOffsetHours}h)` : ''}
+              </span>
+            </dt>
+            <dd className="font-medium text-blue-900 tabular-nums">
+              {formatArrivalDisplay(forecastTimeViewed)}
+            </dd>
+          </div>
+        )}
       </dl>
 
       <WeatherDetailsPanel
@@ -134,6 +158,7 @@ export function CheckpointDetailsPanel({
         isLoading={isLoadingWeather}
         routeErrorStatus={routeWeatherErrorStatus}
         routeErrorMessage={routeWeatherErrorMessage}
+        label={isForecastMode ? `Forecast weather (+${forecastOffsetHours ?? 0}h)` : 'Arrival-time weather'}
       />
 
       <RiskBreakdown

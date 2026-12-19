@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon, Truck } from 'lucide-react';
 import { CheckpointDetailsPanel } from '@/components/CheckpointDetailsPanel';
+import { ForecastTimelineControl } from '@/components/ForecastTimelineControl';
 import { LocationInput } from '@/components/LocationInput';
 import { RecommendationExplanation } from '@/components/RecommendationExplanation';
 import { RecommendedRouteBanner } from '@/components/RecommendedRouteBanner';
@@ -13,7 +14,7 @@ import { generateCheckpoints } from '@/services/checkpointsService';
 import { fetchRouteRecommendation } from '@/services/recommendationService';
 import { fetchRouteRisk } from '@/services/riskService';
 import { fetchRouteAlternatives } from '@/services/routesService';
-import { fetchRouteWeather } from '@/services/weatherService';
+import { fetchRouteForecast, fetchRouteWeather } from '@/services/weatherService';
 import {
   CHECKPOINT_INTERVAL_OPTIONS,
   DEFAULT_CHECKPOINT_INTERVAL_MILES,
@@ -30,6 +31,7 @@ import type { CheckpointRiskResult, RouteRiskSummaryData } from '@/types/risk';
 import { getRouteColor, type RouteOption } from '@/types/routes';
 import type {
   CheckpointWeatherResult,
+  ForecastCheckpointWeatherResult,
   RouteWeatherSummary,
   WeatherAvailabilityStatus,
 } from '@/types/weather';
@@ -126,6 +128,44 @@ export function RoutePlannerPage() {
     setRecommendation(null);
     setIsLoadingRecommendation(false);
     setRecommendationError(null);
+  }, []);
+
+  // Phase 7 weather heatmap & 0-48h forecast timeline state
+  const [forecastOffsetHours, setForecastOffsetHours] = useState<number>(0);
+  const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
+  const [forecastWeatherByCp, setForecastWeatherByCp] = useState<Record<string, ForecastCheckpointWeatherResult>>({});
+  const [forecastRiskByCp, setForecastRiskByCp] = useState<Record<string, CheckpointRiskResult>>({});
+  const [forecastSummary, setForecastSummary] = useState<RouteWeatherSummary | null>(null);
+  const [forecastTimeIso, setForecastTimeIso] = useState<string | null>(null);
+  const [isLoadingForecast, setIsLoadingForecast] = useState<boolean>(false);
+  const [forecastError, setForecastError] = useState<string | null>(null);
+  const [forecastErrorStatus, setForecastErrorStatus] = useState<WeatherAvailabilityStatus | null>(null);
+  const forecastCounterRef = useRef(0);
+  const forecastCacheRef = useRef<
+    Map<
+      string,
+      {
+        forecastTime: string | null;
+        summary: RouteWeatherSummary | null;
+        byCp: Record<string, ForecastCheckpointWeatherResult>;
+      }
+    >
+  >(new Map());
+  const forecastRiskCacheRef = useRef<Map<string, Record<string, CheckpointRiskResult>>>(new Map());
+
+  const clearForecastState = useCallback((clearCaches = false) => {
+    forecastCounterRef.current += 1;
+    if (clearCaches) {
+      forecastCacheRef.current.clear();
+      forecastRiskCacheRef.current.clear();
+    }
+    setForecastWeatherByCp({});
+    setForecastRiskByCp({});
+    setForecastSummary(null);
+    setForecastTimeIso(null);
+    setIsLoadingForecast(false);
+    setForecastError(null);
+    setForecastErrorStatus(null);
   }, []);
 
   const hasValidMapsKey = MAPS_JS_API_KEY.length > 0 && !MAPS_JS_API_KEY.startsWith('MY_');
@@ -453,12 +493,14 @@ export function RoutePlannerPage() {
         setRiskErrorByRoute({});
         setIsLoadingRisk(false);
         clearRecommendation();
+        clearForecastState(true);
         latestWeatherByCpRef.current = {};
         latestWeatherErrRef.current = {};
         setCheckpointError(result.errorMessage ?? 'Unable to generate route checkpoints.');
         return;
       }
 
+      clearForecastState(true);
       const nextMap: Record<string, RouteCheckpoints> = {};
       for (const routeResult of result.routes) {
         nextMap[routeResult.route_id] = routeResult;
@@ -470,7 +512,7 @@ export function RoutePlannerPage() {
       // Fetch weather asynchronously without blocking routes/checkpoints display.
       void runWeatherFetch(result.routes);
     },
-    [clearRecommendation, runWeatherFetch],
+    [clearForecastState, clearRecommendation, runWeatherFetch],
   );
 
   // Validate departure date/time and regenerate checkpoints whenever interval, date, or time changes.
@@ -510,6 +552,7 @@ export function RoutePlannerPage() {
       setRiskByCheckpoint({});
       setRiskErrorByRoute({});
       clearRecommendation();
+      setForecastRiskByCp({});
       setLoadWeightError(parsedLoad.error);
       return;
     }
@@ -530,6 +573,162 @@ export function RoutePlannerPage() {
     isLoadingWeather,
     loadWeightInput,
     runRiskAssessment,
+  ]);
+
+  // Phase 7: Debounced, cached 0-48h forecast fetch + Phase 5 risk evaluation for the selected route.
+  useEffect(() => {
+    const selectedCpSet = selectedRouteId ? checkpointsByRoute[selectedRouteId] : null;
+    const departure = buildDepartureDateTime(departureDate, departureTime);
+    const parsedLoad = parseLoadWeightLbs(loadWeightInput);
+
+    if (
+      !selectedRouteId ||
+      !selectedCpSet ||
+      selectedCpSet.checkpoints.length === 0 ||
+      departure.status !== 'valid' ||
+      !departure.isoString ||
+      parsedLoad.value === null ||
+      isGeneratingCheckpoints
+    ) {
+      clearForecastState(false);
+      return;
+    }
+
+    const departureIso = departure.isoString;
+    const loadValue = parsedLoad.value;
+    const forecastKey = `${selectedRouteId}|${departureIso}|${forecastOffsetHours}`;
+    const riskKey = `${forecastKey}|${loadValue}`;
+    const cachedForecast = forecastCacheRef.current.get(forecastKey);
+    const cachedRisk = forecastRiskCacheRef.current.get(riskKey);
+
+    if (cachedForecast && cachedRisk) {
+      forecastCounterRef.current += 1;
+      setForecastWeatherByCp(cachedForecast.byCp);
+      setForecastRiskByCp(cachedRisk);
+      setForecastSummary(cachedForecast.summary);
+      setForecastTimeIso(cachedForecast.forecastTime);
+      setForecastError(null);
+      setForecastErrorStatus(null);
+      setIsLoadingForecast(false);
+      return;
+    }
+
+    const reqId = ++forecastCounterRef.current;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        setIsLoadingForecast(true);
+        setForecastError(null);
+        setForecastErrorStatus(null);
+
+        let forecastEntry = cachedForecast;
+        if (!forecastEntry) {
+          const resp = await fetchRouteForecast({
+            route_id: selectedRouteId,
+            departure_datetime: departureIso,
+            forecast_offset_hours: forecastOffsetHours,
+            checkpoints: selectedCpSet.checkpoints.map((cp) => ({
+              checkpoint_id: cp.checkpoint_id,
+              latitude: cp.latitude,
+              longitude: cp.longitude,
+              distance_from_start_miles: cp.distance_from_origin_miles,
+              estimated_arrival_time: cp.estimated_arrival_time,
+            })),
+          });
+
+          if (reqId !== forecastCounterRef.current) {
+            return;
+          }
+
+          if (!resp.success) {
+            setForecastWeatherByCp({});
+            setForecastRiskByCp({});
+            setForecastSummary(null);
+            setForecastTimeIso(null);
+            setForecastError(resp.errorMessage ?? 'Unable to retrieve route forecast.');
+            setForecastErrorStatus(resp.errorStatus ?? 'api_error');
+            setIsLoadingForecast(false);
+            return;
+          }
+
+          const byCp: Record<string, ForecastCheckpointWeatherResult> = {};
+          for (const item of resp.checkpoints) {
+            byCp[item.checkpoint_id] = item;
+          }
+          forecastEntry = {
+            forecastTime: resp.forecastTime,
+            summary: resp.summary,
+            byCp,
+          };
+          forecastCacheRef.current.set(forecastKey, forecastEntry);
+        }
+
+        setForecastWeatherByCp(forecastEntry.byCp);
+        setForecastSummary(forecastEntry.summary);
+        setForecastTimeIso(forecastEntry.forecastTime);
+
+        let nextRiskMap = forecastRiskCacheRef.current.get(riskKey);
+        if (!nextRiskMap) {
+          const riskResp = await fetchRouteRisk({
+            route_id: selectedRouteId,
+            load_weight_lbs: loadValue,
+            checkpoints: selectedCpSet.checkpoints.map((cp) => {
+              const fw = forecastEntry!.byCp[cp.checkpoint_id];
+              return {
+                checkpoint_id: cp.checkpoint_id,
+                latitude: cp.latitude,
+                longitude: cp.longitude,
+                distance_from_start_miles: cp.distance_from_origin_miles,
+                estimated_arrival_time: cp.estimated_arrival_time,
+                weather_status: fw?.weather_status ?? 'forecast_unavailable',
+                weather: fw?.weather
+                  ? {
+                      wind_mph: fw.weather.wind_mph,
+                      wind_kph: fw.weather.wind_kph,
+                      precip_in: fw.weather.precip_in,
+                      precip_mm: fw.weather.precip_mm,
+                      snow_cm: fw.weather.snow_cm,
+                      condition_text: fw.weather.condition_text,
+                      weather_time: fw.weather.weather_time,
+                    }
+                  : null,
+                message: fw?.message ?? null,
+              };
+            }),
+          });
+
+          if (reqId !== forecastCounterRef.current) {
+            return;
+          }
+
+          if (!riskResp.success) {
+            setForecastRiskByCp({});
+            setForecastError(riskResp.errorMessage ?? 'Unable to assess forecast risk.');
+            setIsLoadingForecast(false);
+            return;
+          }
+
+          nextRiskMap = {};
+          for (const cpRisk of riskResp.checkpoints) {
+            nextRiskMap[cpRisk.checkpoint_id] = cpRisk;
+          }
+          forecastRiskCacheRef.current.set(riskKey, nextRiskMap);
+        }
+
+        setForecastRiskByCp(nextRiskMap);
+        setIsLoadingForecast(false);
+      })();
+    }, cachedForecast ? 0 : 200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    checkpointsByRoute,
+    clearForecastState,
+    departureDate,
+    departureTime,
+    forecastOffsetHours,
+    isGeneratingCheckpoints,
+    loadWeightInput,
+    selectedRouteId,
   ]);
 
   const handleSelectRoute = useCallback((routeId: string) => {
@@ -603,6 +802,7 @@ export function RoutePlannerPage() {
       setRiskErrorByRoute({});
       setIsLoadingRisk(false);
       clearRecommendation();
+      clearForecastState(true);
       latestWeatherByCpRef.current = {};
       latestWeatherErrRef.current = {};
       setEtaNotice(null);
@@ -611,6 +811,8 @@ export function RoutePlannerPage() {
     }
 
     clearRecommendation();
+    clearForecastState(true);
+    setForecastOffsetHours(0);
     routesRef.current = result.routes;
     setRoutes(result.routes);
     setSelectedRouteId(result.routes[0]?.route_id ?? null);
@@ -1001,8 +1203,22 @@ export function RoutePlannerPage() {
           </div>
         </div>
 
-        {/* Right Column: Interactive Google Map + Selected Checkpoint Details */}
+        {/* Right Column: Forecast Timeline + Interactive Google Map + Selected Checkpoint Details */}
         <div className="min-w-0 space-y-4">
+          {routes.length > 0 && (
+            <ForecastTimelineControl
+              offsetHours={forecastOffsetHours}
+              departureIso={departureState.status === 'valid' ? departureState.isoString : null}
+              forecastTimeIso={forecastTimeIso}
+              summary={forecastSummary}
+              isLoading={isLoadingForecast}
+              errorMessage={forecastError}
+              showHeatmap={showHeatmap}
+              onChangeOffset={setForecastOffsetHours}
+              onToggleHeatmap={() => setShowHeatmap((prev) => !prev)}
+            />
+          )}
+
           {hasValidMapsKey ? (
             <RouteMap
               routes={routes}
@@ -1010,6 +1226,12 @@ export function RoutePlannerPage() {
               recommendedRouteId={verifiedRecommendedRouteId}
               checkpoints={selectedRouteCheckpoints}
               selectedCheckpointId={selectedCheckpoint?.checkpoint_id ?? null}
+              showHeatmap={showHeatmap}
+              riskByCheckpoint={
+                departureState.status === 'valid' && parsedLoadWeight.value !== null
+                  ? forecastRiskByCp
+                  : riskByCheckpoint
+              }
               onSelectRoute={handleSelectRoute}
               onSelectCheckpoint={setSelectedCheckpoint}
             />
@@ -1024,27 +1246,51 @@ export function RoutePlannerPage() {
             </div>
           )}
 
-          {selectedCheckpoint && (
-            <CheckpointDetailsPanel
-              checkpoint={selectedCheckpoint}
-              routeIndex={selectedRouteIndex}
-              weatherResult={weatherByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null}
-              isLoadingWeather={isLoadingWeather}
-              routeWeatherErrorStatus={
-                selectedRouteId ? weatherErrorByRoute[selectedRouteId]?.status ?? null : null
-              }
-              routeWeatherErrorMessage={
-                selectedRouteId ? weatherErrorByRoute[selectedRouteId]?.message ?? null : null
-              }
-              riskResult={riskByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null}
-              loadWeightLbs={parsedLoadWeight.value}
-              isLoadingRisk={isLoadingRisk}
-              routeRiskErrorMessage={
-                selectedRouteId ? riskErrorByRoute[selectedRouteId] ?? null : null
-              }
-              onClose={() => setSelectedCheckpoint(null)}
-            />
-          )}
+          {selectedCheckpoint && (() => {
+            const isForecastMode = departureState.status === 'valid';
+            const activeWeatherResult = isForecastMode
+              ? forecastWeatherByCp[selectedCheckpoint.checkpoint_id] ?? null
+              : weatherByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null;
+            const activeRiskResult = isForecastMode
+              ? forecastRiskByCp[selectedCheckpoint.checkpoint_id] ?? null
+              : riskByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null;
+            return (
+              <CheckpointDetailsPanel
+                checkpoint={selectedCheckpoint}
+                routeIndex={selectedRouteIndex}
+                weatherResult={activeWeatherResult}
+                isLoadingWeather={isForecastMode ? isLoadingForecast : isLoadingWeather}
+                routeWeatherErrorStatus={
+                  isForecastMode
+                    ? forecastErrorStatus
+                    : selectedRouteId
+                      ? weatherErrorByRoute[selectedRouteId]?.status ?? null
+                      : null
+                }
+                routeWeatherErrorMessage={
+                  isForecastMode
+                    ? forecastError
+                    : selectedRouteId
+                      ? weatherErrorByRoute[selectedRouteId]?.message ?? null
+                      : null
+                }
+                riskResult={activeRiskResult}
+                loadWeightLbs={parsedLoadWeight.value}
+                isLoadingRisk={isForecastMode ? isLoadingForecast : isLoadingRisk}
+                routeRiskErrorMessage={
+                  isForecastMode
+                    ? forecastError
+                    : selectedRouteId
+                      ? riskErrorByRoute[selectedRouteId] ?? null
+                      : null
+                }
+                forecastOffsetHours={isForecastMode ? forecastOffsetHours : null}
+                forecastTimeViewed={isForecastMode ? forecastTimeIso : null}
+                isForecastMode={isForecastMode}
+                onClose={() => setSelectedCheckpoint(null)}
+              />
+            );
+          })()}
 
           {/* Compact marker legend when checkpoints are visible */}
           {selectedRouteCheckpoints.length > 0 && !selectedCheckpoint && (
@@ -1057,10 +1303,14 @@ export function RoutePlannerPage() {
                 <span className="inline-flex items-center gap-1.5">
                   <span
                     className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: getRouteColor(selectedRouteIndex) }}
+                    style={{ backgroundColor: showHeatmap ? '#64748B' : getRouteColor(selectedRouteIndex) }}
                     aria-hidden="true"
                   />
-                  <span>INTERMEDIATE ({intervalMiles} mi)</span>
+                  <span>
+                    {showHeatmap
+                      ? `CHECKPOINTS (${intervalMiles} mi, risk-colored)`
+                      : `INTERMEDIATE (${intervalMiles} mi)`}
+                  </span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />

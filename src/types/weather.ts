@@ -83,3 +83,46 @@ export interface RouteWeatherFetchResult {
   errorCode: string | null;
   httpStatus: number | null;
 }
+
+export interface ForecastCheckpointWeatherResult extends CheckpointWeatherResult {
+  forecast_time: string;
+}
+
+export interface RouteForecastRequest {
+  route_id: string;
+  departure_datetime: string;
+  forecast_offset_hours: number;
+  checkpoints: RouteWeatherCheckpointInput[];
+}
+
+export interface RouteForecastApiResponse {
+  success: boolean;
+  route_id: string;
+  departure_datetime?: string;
+  forecast_offset_hours?: number;
+  forecast_time?: string;
+  cache_hits?: number;
+  upstream_calls?: number;
+  weather_summary?: RouteWeatherSummary;
+  checkpoints: ForecastCheckpointWeatherResult[];
+  weather_status?: WeatherAvailabilityStatus;
+  error?: string;
+  code?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface RouteForecastFetchResult {
+  success: boolean;
+  routeId: string;
+  departureDatetime: string | null;
+  forecastOffsetHours: number;
+  forecastTime: string | null;
+  cacheHits: number;
+  upstreamCalls: number;
+  summary: RouteWeatherSummary | null;
+  checkpoints: ForecastCheckpointWeatherResult[];
+  errorStatus: WeatherAvailabilityStatus | null;
+  errorMessage: string | null;
+  errorCode: string | null;
+  httpStatus: number | null;
+}

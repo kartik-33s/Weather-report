@@ -15,6 +15,7 @@ interface WeatherDetailsPanelProps {
   isLoading: boolean;
   routeErrorStatus?: WeatherAvailabilityStatus | null;
   routeErrorMessage?: string | null;
+  label?: string;
 }
 
 function formatWeatherTimestamp(isoString: string | null): string {
@@ -36,6 +37,7 @@ export function WeatherDetailsPanel({
   isLoading,
   routeErrorStatus = null,
   routeErrorMessage = null,
+  label = 'Arrival-time weather',
 }: WeatherDetailsPanelProps) {
   if (isLoading) {
     return (
@@ -58,7 +60,7 @@ export function WeatherDetailsPanel({
     return (
       <div className="pt-3 border-t border-slate-100 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-xs font-semibold text-slate-800">Arrival-time weather</span>
+          <span className="text-xs font-semibold text-slate-800">{label}</span>
           <WeatherStatusBadge status={effectiveStatus} />
         </div>
         <p className="text-xs text-slate-600 leading-relaxed">{message}</p>
@@ -125,7 +127,7 @@ export function WeatherDetailsPanel({
         <div className="space-y-0.5">
           <dt className="text-slate-500 flex items-center gap-1">
             <CloudRain className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Precipitation</span>
+            <span>Rainfall</span>
           </dt>
           <dd className="font-mono font-medium text-slate-900 tabular-nums">
             {weather.precip_mm !== null ? `${weather.precip_mm.toFixed(2)} mm` : 'N/A'}
