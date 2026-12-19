@@ -101,7 +101,7 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
         </nav>
 
         <div className="px-5 py-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-          <p className="font-medium text-slate-700">Phase 2 Routes API</p>
+          <p className="font-medium text-slate-700">Phase 3 Checkpoints</p>
           <p>React · Django 5.2 · SQLite</p>
         </div>
       </aside>

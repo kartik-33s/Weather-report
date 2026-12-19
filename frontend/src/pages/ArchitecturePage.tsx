@@ -9,11 +9,11 @@ const REPO_TREE: DirectoryNode[] = [
     kind: 'folder',
     description: 'Standalone React + TypeScript + Vite client application.',
     children: [
-      { name: 'src/components/', path: 'frontend/src/components', kind: 'folder', description: 'Layout, StatusIndicator, ResponseViewer, LocationInput, RouteCard, RouteMap.' },
+      { name: 'src/components/', path: 'frontend/src/components', kind: 'folder', description: 'Layout, StatusIndicator, ResponseViewer, LocationInput, RouteCard, RouteMap, CheckpointDetailsPanel.' },
       { name: 'src/pages/', path: 'frontend/src/pages', kind: 'folder', description: 'Route Planner, System Health, Architecture, and Environment views.' },
-      { name: 'src/services/', path: 'frontend/src/services', kind: 'folder', description: 'Axios client, health API service, and routes API service.' },
+      { name: 'src/services/', path: 'frontend/src/services', kind: 'folder', description: 'Axios client, health, routes, and checkpoints API service layers.' },
       { name: 'src/hooks/', path: 'frontend/src/hooks', kind: 'folder', description: 'Hooks for health check polling and Places API (New) autocomplete.' },
-      { name: 'src/types/', path: 'frontend/src/types', kind: 'folder', description: 'Shared TypeScript interfaces for health and route options.' },
+      { name: 'src/types/', path: 'frontend/src/types', kind: 'folder', description: 'Shared TypeScript interfaces for health, routes, and checkpoints.' },
       { name: 'src/utils/', path: 'frontend/src/utils', kind: 'folder', description: 'Formatting helpers for timestamps and endpoint URLs.' },
       { name: '.env.example', path: 'frontend/.env.example', kind: 'file', description: 'Frontend placeholder variables (VITE_API_BASE_URL, VITE_GOOGLE_MAPS_API_KEY).' },
     ],
@@ -25,12 +25,12 @@ const REPO_TREE: DirectoryNode[] = [
     description: 'Modular Django 5.2 + Django REST Framework API server.',
     children: [
       { name: 'config/settings/', path: 'backend/config/settings', kind: 'folder', description: 'Split base, development, and production environment settings.' },
-      { name: 'config/urls.py', path: 'backend/config/urls.py', kind: 'file', description: 'Root router exposing admin/, api/health/, and api/routes/.' },
-      { name: 'apps/routes/services/google_routes_service.py', path: 'backend/apps/routes/services/google_routes_service.py', kind: 'file', description: 'Server-side client calling Google Routes API computeRoutes (up to 3 alternatives).' },
-      { name: 'apps/routes/serializers.py', path: 'backend/apps/routes/serializers.py', kind: 'file', description: 'DRF request validation and normalized route option serializers.' },
-      { name: 'apps/routes/views.py', path: 'backend/apps/routes/views.py', kind: 'file', description: 'Thin DRF RoutesView mounted at POST /api/routes/.' },
-      { name: 'apps/routes/urls.py', path: 'backend/apps/routes/urls.py', kind: 'file', description: 'Routes endpoint URL registration.' },
-      { name: 'apps/routes/tests.py', path: 'backend/apps/routes/tests.py', kind: 'file', description: 'Mocked unit tests for validation, error mapping, timeout, and key safety.' },
+      { name: 'config/urls.py', path: 'backend/config/urls.py', kind: 'file', description: 'Root router exposing admin/, api/health/, api/routes/, and api/checkpoints/generate/.' },
+      { name: 'apps/routes/', path: 'backend/apps/routes', kind: 'folder', description: 'Server-side Google Routes API integration (POST /api/routes/).' },
+      { name: 'apps/checkpoints/services/checkpoint_generator.py', path: 'backend/apps/checkpoints/services/checkpoint_generator.py', kind: 'file', description: 'Pure-Python polyline decoder, Haversine spacing, interpolation, and ETA estimation.' },
+      { name: 'apps/checkpoints/serializers.py', path: 'backend/apps/checkpoints/serializers.py', kind: 'file', description: 'DRF validation for routes, interval_miles (10/25/50), and optional departure_datetime.' },
+      { name: 'apps/checkpoints/views.py', path: 'backend/apps/checkpoints/views.py', kind: 'file', description: 'Thin DRF GenerateCheckpointsView mounted at POST /api/checkpoints/generate/.' },
+      { name: 'apps/checkpoints/tests/test_checkpoints.py', path: 'backend/apps/checkpoints/tests/test_checkpoints.py', kind: 'file', description: 'Automated tests covering decoding, Haversine, intervals, ETAs, and validation.' },
       { name: 'core/services/health_service.py', path: 'backend/core/services/health_service.py', kind: 'file', description: 'Executes SELECT 1 against SQLite and formats 200/503 payload.' },
       { name: 'core/views.py', path: 'backend/core/views.py', kind: 'file', description: 'Thin DRF HealthCheckView mounted at GET /api/health/.' },
       { name: 'core/tests.py', path: 'backend/core/tests.py', kind: 'file', description: 'Automated tests verifying HTTP 200, SQL execution, and HTTP 503 failure.' },
@@ -58,9 +58,9 @@ const SCOPE_ITEMS: ScopeBoundaryItem[] = [
   { capability: 'Zero-server local SQLite database', status: 'Implemented', phase: 'Phase 1', notes: 'Stores database at backend/db.sqlite3 via BASE_DIR (gitignored, no Docker or DB server required).' },
   { capability: 'Google Routes API backend (POST /api/routes/)', status: 'Implemented', phase: 'Phase 2', notes: 'Computes up to 3 DRIVE-mode route alternatives with minimal field mask and safe error mapping. Does not enforce commercial truck size/weight/axle restrictions.' },
   { capability: 'Interactive Google Map & Places autocomplete', status: 'Implemented', phase: 'Phase 2', notes: 'Uses @vis.gl/react-google-maps, AdvancedMarker pins, distinct route polylines, bounds fitting, and optional Places API (New) autocomplete.' },
-  { capability: 'WeatherAPI configuration & forecasts', status: 'Configuration only', phase: 'Phase 3+', notes: 'Env variable placeholder only; no weather API calls or checkpoints yet.' },
-  { capability: 'ETA weather adjustments, risk scoring & heatmaps', status: 'Deferred', phase: 'Phase 3+', notes: 'Strictly excluded from Phase 2.' },
-  { capability: 'Load-based rules & recommendation engine', status: 'Deferred', phase: 'Phase 3+', notes: 'Strictly excluded from Phase 2.' },
+  { capability: 'Route checkpoint generation (POST /api/checkpoints/generate/)', status: 'Implemented', phase: 'Phase 3', notes: 'Polyline decoding, Haversine cumulative distance, 10/25/50 mi intervals, coordinate interpolation, START/DESTINATION markers, proportional ETAs.' },
+  { capability: 'WeatherAPI configuration & forecasts', status: 'Configuration only', phase: 'Phase 4+', notes: 'Env variable placeholder only; no weather API calls yet.' },
+  { capability: 'Risk scoring, load-based rules, recommendations & heatmaps', status: 'Deferred', phase: 'Phase 4+', notes: 'Strictly excluded from Phase 3.' },
 ];
 
 export function ArchitecturePage() {
@@ -80,7 +80,7 @@ export function ArchitecturePage() {
           Architecture
         </h1>
         <p className="text-sm text-slate-600">
-          Modular repository structure and Phase 1–2 scope boundaries.
+          Modular repository structure and Phase 1–3 scope boundaries.
         </p>
       </div>
 
