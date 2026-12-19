@@ -1,52 +1,54 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
-import net from 'node:net';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
 
 const SERVICE_NAME = 'weather-truck-routing-api';
 const PORT = Number.parseInt(process.env.PORT ?? '3000', 10);
+const SQLITE_DB_PATH = path.resolve(__dirname, 'backend', 'db.sqlite3');
 
-function parsePort(value: string | undefined, fallback: number): number {
-  if (!value) {
-    return fallback;
-  }
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 65535) {
-    return fallback;
-  }
-  return parsed;
+interface SqliteStatement {
+  get(): { ok?: number } | undefined;
+}
+
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+interface NodeSqliteModule {
+  DatabaseSync: new (filePath: string) => SqliteDatabase;
 }
 
 /**
- * Performs a real TCP reachability probe against the configured PostgreSQL host/port.
- * Never fabricates a connected state when PostgreSQL is unavailable.
+ * Performs a real SQLite connectivity check (SELECT 1) against backend/db.sqlite3.
+ * Never fabricates a connected state if SQLite cannot be opened or queried.
  */
-function probeDatabaseSocket(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let settled = false;
-
-    const finish = (reachable: boolean): void => {
-      if (settled) {
-        return;
+function checkSqliteConnection(): boolean {
+  let db: SqliteDatabase | null = null;
+  try {
+    const sqlite = require('node:sqlite') as NodeSqliteModule;
+    db = new sqlite.DatabaseSync(SQLITE_DB_PATH);
+    const row = db.prepare('SELECT 1 AS ok').get();
+    return row?.ok === 1;
+  } catch (err: unknown) {
+    console.warn('SQLite health check failed:', err instanceof Error ? err.message : String(err));
+    return false;
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Ignore close errors after health check completes
       }
-      settled = true;
-      socket.destroy();
-      resolve(reachable);
-    };
-
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-
-    socket.connect(port, host);
-  });
+    }
+  }
 }
 
 async function createServer(): Promise<void> {
@@ -55,14 +57,11 @@ async function createServer(): Promise<void> {
   app.use(express.json());
 
   // Health endpoint matching the Django DRF contract: GET /api/health/
-  const handleHealthCheck = async (_req: Request, res: Response): Promise<void> => {
+  const handleHealthCheck = (_req: Request, res: Response): void => {
     const timestamp = new Date().toISOString();
-    const dbHost = process.env.DB_HOST?.trim() || '127.0.0.1';
-    const dbPort = parsePort(process.env.DB_PORT, 5432);
+    const isConnected = checkSqliteConnection();
 
-    const isDbReachable = await probeDatabaseSocket(dbHost, dbPort);
-
-    if (isDbReachable) {
+    if (isConnected) {
       res.status(200).json({
         status: 'healthy',
         service: SERVICE_NAME,
@@ -76,7 +75,8 @@ async function createServer(): Promise<void> {
       status: 'unhealthy',
       service: SERVICE_NAME,
       database: 'disconnected',
-      error: 'Database connection unavailable.',
+      error:
+        'Database connection unavailable. Verify SQLite file permissions for backend/db.sqlite3 and run python manage.py migrate.',
       timestamp,
     });
   };

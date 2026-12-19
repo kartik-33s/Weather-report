@@ -27,10 +27,10 @@ const REPO_TREE: DirectoryNode[] = [
       { name: 'config/settings/', path: 'backend/config/settings', kind: 'folder', description: 'Split base, development, and production environment settings.' },
       { name: 'config/urls.py', path: 'backend/config/urls.py', kind: 'file', description: 'Root router exposing admin/ and api/ routes.' },
       { name: 'apps/', path: 'backend/apps', kind: 'folder', description: 'Reserved package for future routing, weather, and risk apps.' },
-      { name: 'core/services/health_service.py', path: 'backend/core/services/health_service.py', kind: 'file', description: 'Executes SELECT 1 against PostgreSQL and formats 200/503 payload.' },
+      { name: 'core/services/health_service.py', path: 'backend/core/services/health_service.py', kind: 'file', description: 'Executes SELECT 1 against SQLite and formats 200/503 payload.' },
       { name: 'core/views.py', path: 'backend/core/views.py', kind: 'file', description: 'Thin DRF HealthCheckView mounted at GET /api/health/.' },
       { name: 'core/tests.py', path: 'backend/core/tests.py', kind: 'file', description: 'Automated tests verifying HTTP 200, SQL execution, and HTTP 503 failure.' },
-      { name: 'requirements.txt', path: 'backend/requirements.txt', kind: 'file', description: 'Django 5.2, DRF, cors-headers, python-dotenv, psycopg[binary].' },
+      { name: 'requirements.txt', path: 'backend/requirements.txt', kind: 'file', description: 'Django 5.2, DRF, cors-headers, python-dotenv.' },
       { name: '.env.example', path: 'backend/.env.example', kind: 'file', description: 'Server-only environment placeholder template.' },
     ],
   },
@@ -50,8 +50,8 @@ const REPO_TREE: DirectoryNode[] = [
 
 const SCOPE_ITEMS: ScopeBoundaryItem[] = [
   { capability: 'React + TypeScript + Vite + Tailwind + Router', status: 'Implemented', phase: 'Phase 1', notes: 'Working layout, Axios client, health dashboard, loading and error states.' },
-  { capability: 'Django 5.2 + DRF + PostgreSQL 17 foundation', status: 'Implemented', phase: 'Phase 1', notes: 'Modular settings, CORS for localhost:5173, GET /api/health/ with SELECT 1 check.' },
-  { capability: 'Local PostgreSQL 17 connection config', status: 'Implemented', phase: 'Phase 1', notes: 'Connects to 127.0.0.1:5432 database truck_routing via backend/.env (no Docker required).' },
+  { capability: 'Django 5.2 + DRF + SQLite foundation', status: 'Implemented', phase: 'Phase 1', notes: 'Modular settings, CORS for localhost:5173, GET /api/health/ with SELECT 1 check.' },
+  { capability: 'Zero-server local SQLite database', status: 'Implemented', phase: 'Phase 1', notes: 'Stores database at backend/db.sqlite3 via BASE_DIR (gitignored, no Docker or DB server required).' },
   { capability: 'Google Maps, Geocoding, Routes & WeatherAPI keys', status: 'Configuration only', phase: 'Phase 1', notes: 'Env variable placeholders only; no external API calls yet.' },
   { capability: 'Route generation, geocoding & checkpoints', status: 'Deferred', phase: 'Phase 2+', notes: 'Strictly excluded from Phase 1.' },
   { capability: 'Weather forecasts, ETA & risk classification', status: 'Deferred', phase: 'Phase 2+', notes: 'Strictly excluded from Phase 1.' },

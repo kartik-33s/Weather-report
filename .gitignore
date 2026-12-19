@@ -9,6 +9,10 @@ venv/
 env/
 backend/staticfiles/
 backend/media/
+db.sqlite3
+db.sqlite3-journal
+db.sqlite3-wal
+db.sqlite3-shm
 backend/db.sqlite3
 backend/.pytest_cache/
 .coverage

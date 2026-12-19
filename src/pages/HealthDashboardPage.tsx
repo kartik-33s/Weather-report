@@ -53,8 +53,8 @@ export function HealthDashboardPage({
           : 'Network error or server did not respond.',
     },
     {
-      check: 'PostgreSQL connectivity check',
-      target: 'truck_routing (port 5432)',
+      check: 'SQLite connectivity check',
+      target: 'backend/db.sqlite3',
       status:
         databaseStatus === 'checking'
           ? 'Checking'
@@ -65,14 +65,14 @@ export function HealthDashboardPage({
               : 'Unreachable',
       detail:
         databaseStatus === 'connected'
-          ? 'Database responded to live connectivity check.'
-          : 'No reachable PostgreSQL 17 instance at the configured host and port.',
+          ? 'SQLite database responded to live SELECT 1 check.'
+          : 'SQLite database could not be opened or queried at backend/db.sqlite3.',
     },
     {
-      check: 'Django migrations & local PostgreSQL',
-      target: 'backend/ · 127.0.0.1:5432',
+      check: 'Django migrations',
+      target: 'backend/ · db.sqlite3',
       status: 'Local setup',
-      detail: 'Start your local PostgreSQL 17 service and run python manage.py migrate.',
+      detail: 'Run python manage.py migrate in backend/ to initialize SQLite tables.',
     },
   ];
 
@@ -105,7 +105,7 @@ export function HealthDashboardPage({
               <p className="text-xs text-red-800 leading-relaxed">
                 {result.errorMessage}{' '}
                 {backendStatus === 'connected' && databaseStatus === 'disconnected'
-                  ? 'Start your local PostgreSQL 17 server at 127.0.0.1:5432 and verify DB_* values in backend/.env for an HTTP 200 healthy response.'
+                  ? 'Verify write permissions for backend/db.sqlite3 and run python manage.py migrate in backend/ for an HTTP 200 healthy response.'
                   : 'Ensure the backend server is running and VITE_API_BASE_URL points to the right host.'}
               </p>
             </div>
@@ -144,14 +144,14 @@ export function HealthDashboardPage({
         </div>
 
         <div className="p-6 space-y-2">
-          <p className="text-xs font-medium text-slate-500">Database (PostgreSQL 17)</p>
+          <p className="text-xs font-medium text-slate-500">Database (SQLite)</p>
           {isLoading ? (
             <div className="h-7 w-32 bg-slate-100 rounded" aria-label="Loading database status" />
           ) : (
             <StatusIndicator status={databaseStatus} />
           )}
           <p className="text-xs text-slate-500 font-mono tabular-nums">
-            truck_routing · port 5432
+            backend/db.sqlite3
           </p>
         </div>
 

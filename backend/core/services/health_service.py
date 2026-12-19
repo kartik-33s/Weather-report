@@ -1,7 +1,7 @@
 """
 System health service.
 
-Executes a real PostgreSQL query (SELECT 1) to verify database connectivity
+Executes a real SQLite query (SELECT 1) to verify database connectivity
 and formats a consistent payload for the /api/health/ endpoint.
 """
 
@@ -19,7 +19,7 @@ SERVICE_NAME = "weather-truck-routing-api"
 
 
 def check_database_connection() -> bool:
-    """Execute a lightweight query against the configured PostgreSQL database."""
+    """Execute a lightweight query against the configured SQLite database."""
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
@@ -52,8 +52,8 @@ def get_system_health() -> Tuple[Dict[str, Any], int]:
             "service": SERVICE_NAME,
             "database": "disconnected",
             "error": (
-                "Database connection unavailable. Verify PostgreSQL 17 is running "
-                "and check DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, and DB_PORT in backend/.env."
+                "Database connection unavailable. Verify SQLite file permissions "
+                "for backend/db.sqlite3 and run python manage.py migrate."
             ),
             "timestamp": timestamp,
         },

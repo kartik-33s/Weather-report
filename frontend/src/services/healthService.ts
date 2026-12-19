@@ -56,7 +56,7 @@ export async function fetchSystemHealth(): Promise<HealthCheckResult> {
       payload: body,
       errorMessage: isHealthy
         ? null
-        : body.error ?? 'PostgreSQL database connection is unavailable.',
+        : body.error ?? 'SQLite database connection is unavailable.',
       checkedAt,
       requestUrl,
     };

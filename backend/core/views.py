@@ -9,7 +9,7 @@ from core.services.health_service import get_system_health
 
 
 class HealthCheckView(APIView):
-    """Return API and PostgreSQL connectivity status."""
+    """Return API and SQLite connectivity status."""
 
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
