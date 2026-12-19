@@ -1009,6 +1009,299 @@ async function createServer(): Promise<void> {
   app.post('/api/weather/route', handleRouteWeather);
   app.post('/api/weather/route/', handleRouteWeather);
 
+  // Cloud preview handler for POST /api/risk/route/ (mirrors Django apps.risk_engine.views.RouteRiskView).
+  type RiskSlug = 'low' | 'moderate' | 'high' | 'severe' | 'no_travel';
+  const RISK_ORDER: Record<RiskSlug, number> = { low: 1, moderate: 2, high: 3, severe: 4, no_travel: 5 };
+  const RISK_LABELS: Record<RiskSlug, string> = {
+    low: 'Low',
+    moderate: 'Moderate',
+    high: 'High',
+    severe: 'Severe',
+    no_travel: 'No Travel',
+  };
+  const optionalFiniteNonNeg = (v: unknown): number | null | 'invalid' => {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return 'invalid';
+    return v;
+  };
+  const classifyWind = (mph: number | null): RiskSlug | null => {
+    if (mph === null) return null;
+    if (mph >= 55) return 'no_travel';
+    if (mph >= 45) return 'severe';
+    if (mph >= 35) return 'high';
+    if (mph >= 25) return 'moderate';
+    return 'low';
+  };
+  const classifyRain = (inHr: number | null): RiskSlug | null => {
+    if (inHr === null) return null;
+    if (inHr > 1.0) return 'no_travel';
+    if (inHr > 0.5) return 'severe';
+    if (inHr > 0.25) return 'high';
+    if (inHr >= 0.1) return 'moderate';
+    return 'low';
+  };
+  const classifySnow = (inHr: number | null): RiskSlug | null => {
+    if (inHr === null) return null;
+    if (inHr > 3.0) return 'no_travel';
+    if (inHr > 2.0) return 'severe';
+    if (inHr > 1.0) return 'high';
+    if (inHr >= 0.5) return 'moderate';
+    return 'low';
+  };
+
+  const handleRouteRisk = (req: Request, res: Response): void => {
+    const body = req.body as {
+      route_id?: unknown;
+      load_weight_lbs?: unknown;
+      checkpoints?: unknown;
+    };
+    const routeId = typeof body?.route_id === 'string' ? body.route_id.trim() : '';
+    const rawLoad = body?.load_weight_lbs;
+    const loadWeight = typeof rawLoad === 'number' && Number.isFinite(rawLoad) ? rawLoad : NaN;
+    const rawCheckpoints = Array.isArray(body?.checkpoints) ? body.checkpoints : null;
+
+    if (!routeId) {
+      res.status(400).json({ success: false, error: 'Invalid risk assessment request.', details: { route_id: ['route_id is required.'] }, checkpoints: [] });
+      return;
+    }
+    if (typeof rawLoad === 'boolean' || !Number.isFinite(loadWeight) || loadWeight <= 0) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid risk assessment request.',
+        details: { load_weight_lbs: ['Truck load weight must be a positive number greater than 0 lb.'] },
+        checkpoints: [],
+      });
+      return;
+    }
+    if (!rawCheckpoints || rawCheckpoints.length === 0 || rawCheckpoints.length > 200) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid risk assessment request.',
+        details: { checkpoints: ['Provide 1–200 checkpoints.'] },
+        checkpoints: [],
+      });
+      return;
+    }
+
+    const seenIds = new Set<string>();
+    const parsed: Array<{
+      checkpoint_id: string;
+      distance_from_start_miles: number;
+      estimated_arrival_time: string | null;
+      weather_status: string;
+      weather: Record<string, unknown> | null;
+      message: string | null;
+    }> = [];
+
+    for (const item of rawCheckpoints) {
+      if (!item || typeof item !== 'object') {
+        res.status(400).json({ success: false, error: 'Each checkpoint must be an object.', checkpoints: [] });
+        return;
+      }
+      const c = item as Record<string, unknown>;
+      const cpId = typeof c.checkpoint_id === 'string' ? c.checkpoint_id.trim() : '';
+      const distRaw = c.distance_from_start_miles !== undefined ? c.distance_from_start_miles : c.distance_from_origin_miles;
+      const dist = typeof distRaw === 'number' && Number.isFinite(distRaw) ? distRaw : NaN;
+      if (!cpId || seenIds.has(cpId) || !Number.isFinite(dist) || dist < 0) {
+        res.status(400).json({ success: false, error: 'Invalid or duplicate checkpoint fields supplied.', checkpoints: [] });
+        return;
+      }
+      seenIds.add(cpId);
+      const w = c.weather && typeof c.weather === 'object' ? (c.weather as Record<string, unknown>) : null;
+      if (w) {
+        for (const f of ['wind_mph', 'wind_kph', 'precip_in', 'precip_mm', 'snowfall_in_per_hour', 'snow_cm']) {
+          if (optionalFiniteNonNeg(w[f]) === 'invalid') {
+            res.status(400).json({ success: false, error: `Invalid weather measurement '${f}'.`, checkpoints: [] });
+            return;
+          }
+        }
+      }
+      parsed.push({
+        checkpoint_id: cpId,
+        distance_from_start_miles: dist,
+        estimated_arrival_time: typeof c.estimated_arrival_time === 'string' ? c.estimated_arrival_time : null,
+        weather_status: typeof c.weather_status === 'string' ? c.weather_status.trim() : 'available',
+        weather: w,
+        message: typeof c.message === 'string' ? c.message : null,
+      });
+    }
+
+    // Compute midpoint segment miles from sorted actual checkpoint distances
+    const sorted = [...parsed].sort((a, b) => a.distance_from_start_miles - b.distance_from_start_miles);
+    const segmentById = new Map<string, number>();
+    if (sorted.length === 1) {
+      segmentById.set(sorted[0].checkpoint_id, 0);
+    } else {
+      for (let i = 0; i < sorted.length; i += 1) {
+        const d = sorted[i].distance_from_start_miles;
+        const left = i === 0 ? sorted[0].distance_from_start_miles : (sorted[i - 1].distance_from_start_miles + d) / 2;
+        const right = i === sorted.length - 1 ? d : (d + sorted[i + 1].distance_from_start_miles) / 2;
+        segmentById.set(sorted[i].checkpoint_id, Math.max(0, right - left));
+      }
+    }
+
+    const counts: Record<RiskSlug, number> = { low: 0, moderate: 0, high: 0, severe: 0, no_travel: 0 };
+    const exposure = { low: 0, moderate: 0, high: 0, severe: 0, no_travel: 0, unavailable: 0 };
+    let assessed = 0;
+    let partial = 0;
+    let unavailable = 0;
+    let highest: RiskSlug | null = null;
+
+    const checkpointsOut = parsed.map((cp) => {
+      const segMi = segmentById.get(cp.checkpoint_id) ?? 0;
+      const w = cp.weather;
+      const numOrNull = (val: unknown): number | null => (typeof val === 'number' && Number.isFinite(val) ? val : null);
+
+      const windMph = w ? (numOrNull(w.wind_mph) ?? (numOrNull(w.wind_kph) !== null ? (numOrNull(w.wind_kph) as number) / 1.609344 : null)) : null;
+      const precipIn = w ? (numOrNull(w.precip_in) ?? (numOrNull(w.precip_mm) !== null ? (numOrNull(w.precip_mm) as number) / 25.4 : null)) : null;
+      const snowIn = w ? (numOrNull(w.snowfall_in_per_hour) ?? (numOrNull(w.snow_cm) !== null ? (numOrNull(w.snow_cm) as number) / 2.54 : null)) : null;
+
+      if (cp.weather_status !== 'available' || !w) {
+        unavailable += 1;
+        exposure.unavailable += segMi;
+        const fallbackReason =
+          cp.message?.trim() ||
+          (cp.weather_status === 'arrival_time_missing'
+            ? 'Weather risk unavailable because checkpoint estimated arrival time is missing.'
+            : cp.weather_status === 'api_error'
+              ? 'Weather risk unavailable because the weather forecast request failed.'
+              : cp.weather_status === 'configuration_error'
+                ? 'Weather risk unavailable because WeatherAPI is not configured.'
+                : 'Weather risk unavailable because forecast weather data was not available for this checkpoint.');
+        return {
+          checkpoint_id: cp.checkpoint_id,
+          distance_from_start_miles: cp.distance_from_start_miles,
+          estimated_arrival_time: cp.estimated_arrival_time,
+          risk_status: 'unavailable',
+          wind_risk: null,
+          rain_risk: null,
+          snow_risk: null,
+          load_adjustment: null,
+          final_risk: null,
+          measurements: { wind_mph: null, precip_in: null, snowfall_in_per_hour: null },
+          reasons: [fallbackReason],
+          missing_measurements: ['wind_mph', 'precip_in', 'snowfall_in_per_hour'],
+          estimated_risk_exposure_miles: roundTo(segMi, 2),
+        };
+      }
+
+      const missing: string[] = [];
+      if (windMph === null) missing.push('wind_mph');
+      if (precipIn === null) missing.push('precip_in');
+      if (snowIn === null) missing.push('snowfall_in_per_hour');
+
+      if (missing.length === 3) {
+        unavailable += 1;
+        exposure.unavailable += segMi;
+        return {
+          checkpoint_id: cp.checkpoint_id,
+          distance_from_start_miles: cp.distance_from_start_miles,
+          estimated_arrival_time: cp.estimated_arrival_time,
+          risk_status: 'unavailable',
+          wind_risk: null,
+          rain_risk: null,
+          snow_risk: null,
+          load_adjustment: null,
+          final_risk: null,
+          measurements: { wind_mph: null, precip_in: null, snowfall_in_per_hour: null },
+          reasons: ['Weather risk unavailable because wind, rainfall, and snowfall measurements were all missing.'],
+          missing_measurements: missing,
+          estimated_risk_exposure_miles: roundTo(segMi, 2),
+        };
+      }
+
+      const windRisk = classifyWind(windMph);
+      const rainRisk = classifyRain(precipIn);
+      const snowRisk = classifySnow(snowIn);
+      const reasons: string[] = [];
+      if (windMph !== null && windRisk) reasons.push(`Wind speed is ${Number(windMph.toFixed(4))} mph (${RISK_LABELS[windRisk]}).`);
+      if (precipIn !== null && rainRisk) reasons.push(`Rainfall intensity is ${Number(precipIn.toFixed(4))} in/hr (${RISK_LABELS[rainRisk]}).`);
+      if (snowIn !== null && snowRisk) reasons.push(`Snowfall intensity is ${Number(snowIn.toFixed(4))} in/hr (${RISK_LABELS[snowRisk]}).`);
+
+      let loadAdj: RiskSlug | null = null;
+      if (windMph !== null) {
+        if (windMph >= 55) {
+          loadAdj = 'no_travel';
+          reasons.push(`Wind speed is ${Number(windMph.toFixed(4))} mph (>= 55 mph), which is No Travel for every load weight.`);
+        } else if (windMph >= 45 && windMph < 55 && loadWeight > 30000) {
+          loadAdj = 'no_travel';
+          reasons.push(`Wind is between 45 and 54 mph (${Number(windMph.toFixed(4))} mph) and load (${Math.round(loadWeight).toLocaleString('en-US')} lb) exceeds 30,000 lb, escalating risk to No Travel.`);
+        } else if (windMph >= 35 && windMph < 45 && loadWeight > 40000) {
+          loadAdj = 'severe';
+          reasons.push(`Wind is between 35 and 44 mph (${Number(windMph.toFixed(4))} mph) and load (${Math.round(loadWeight).toLocaleString('en-US')} lb) exceeds 40,000 lb, escalating risk to Severe.`);
+        }
+      }
+
+      const candidates = [windRisk, rainRisk, snowRisk, loadAdj].filter((v): v is RiskSlug => v !== null);
+      const finalRisk = candidates.reduce((best, cur) => (RISK_ORDER[cur] > RISK_ORDER[best] ? cur : best));
+      const riskStatus = missing.length > 0 ? 'partial' : 'assessed';
+      if (missing.length > 0) {
+        partial += 1;
+        reasons.push(`Partial assessment only: unavailable measurement(s) (${missing.join(', ')}) were not treated as Low risk.`);
+      }
+
+      assessed += 1;
+      counts[finalRisk] += 1;
+      exposure[finalRisk] += segMi;
+      if (!highest || RISK_ORDER[finalRisk] > RISK_ORDER[highest]) highest = finalRisk;
+
+      return {
+        checkpoint_id: cp.checkpoint_id,
+        distance_from_start_miles: cp.distance_from_start_miles,
+        estimated_arrival_time: cp.estimated_arrival_time,
+        risk_status: riskStatus,
+        wind_risk: windRisk,
+        rain_risk: rainRisk,
+        snow_risk: snowRisk,
+        load_adjustment: loadAdj,
+        final_risk: finalRisk,
+        measurements: {
+          wind_mph: windMph !== null ? roundTo(windMph, 4) : null,
+          precip_in: precipIn !== null ? roundTo(precipIn, 4) : null,
+          snowfall_in_per_hour: snowIn !== null ? roundTo(snowIn, 4) : null,
+        },
+        reasons,
+        missing_measurements: missing,
+        estimated_risk_exposure_miles: roundTo(segMi, 2),
+      };
+    });
+
+    const totalDist = exposure.low + exposure.moderate + exposure.high + exposure.severe + exposure.no_travel + exposure.unavailable;
+
+    res.status(200).json({
+      success: true,
+      route_id: routeId,
+      load_weight_lbs: loadWeight,
+      risk_summary: {
+        total_checkpoints: checkpointsOut.length,
+        assessed_checkpoints: assessed,
+        partial_checkpoints: partial,
+        unavailable_checkpoints: unavailable,
+        low: counts.low,
+        moderate: counts.moderate,
+        high: counts.high,
+        severe: counts.severe,
+        no_travel: counts.no_travel,
+        highest_risk: highest,
+        distance_exposure_miles: {
+          low: roundTo(exposure.low, 2),
+          moderate: roundTo(exposure.moderate, 2),
+          high: roundTo(exposure.high, 2),
+          severe: roundTo(exposure.severe, 2),
+          no_travel: roundTo(exposure.no_travel, 2),
+          unavailable: roundTo(exposure.unavailable, 2),
+        },
+        total_distance_miles: roundTo(totalDist, 2),
+        distance_note:
+          'Estimated risk-exposure distance allocated across route checkpoints using midpoint segments derived from actual checkpoint distances.',
+      },
+      checkpoints: checkpointsOut,
+    });
+  };
+
+  app.post('/api/risk/route', handleRouteRisk);
+  app.post('/api/risk/route/', handleRouteRisk);
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {

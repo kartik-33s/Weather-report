@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon, Truck } from 'lucide-react';
 import { CheckpointDetailsPanel } from '@/src/components/CheckpointDetailsPanel';
 import { LocationInput } from '@/src/components/LocationInput';
+import { RISK_LEGEND_ITEMS } from '@/src/components/RiskLevelBadge';
 import { RouteCard } from '@/src/components/RouteCard';
 import { RouteMap } from '@/src/components/RouteMap';
 import { generateCheckpoints } from '@/src/services/checkpointsService';
+import { fetchRouteRisk } from '@/src/services/riskService';
 import { fetchRouteAlternatives } from '@/src/services/routesService';
 import { fetchRouteWeather } from '@/src/services/weatherService';
 import {
@@ -15,6 +17,7 @@ import {
   type CheckpointItem,
   type RouteCheckpoints,
 } from '@/src/types/checkpoints';
+import type { CheckpointRiskResult, RouteRiskSummaryData } from '@/src/types/risk';
 import { getRouteColor, type RouteOption } from '@/src/types/routes';
 import type {
   CheckpointWeatherResult,
@@ -31,6 +34,30 @@ const DEFAULT_DRIVE_NOTICE =
   'Routes use Google Routes API standard DRIVE mode and are not validated for commercial truck height, width, weight, axle, or restricted-road limits.';
 
 const MAPS_JS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
+
+function parseLoadWeightLbs(rawValue: string): { value: number | null; error: string | null } {
+  const trimmed = rawValue.trim();
+  if (!trimmed) {
+    return {
+      value: null,
+      error: 'Please enter the truck load weight in pounds (positive number greater than 0).',
+    };
+  }
+  const numeric = Number(trimmed);
+  if (!Number.isFinite(numeric)) {
+    return {
+      value: null,
+      error: 'Truck load weight must be a valid numeric value in pounds.',
+    };
+  }
+  if (numeric <= 0) {
+    return {
+      value: null,
+      error: 'Truck load weight must be greater than 0 lb.',
+    };
+  }
+  return { value: numeric, error: null };
+}
 
 export function RoutePlannerPage() {
   const [origin, setOrigin] = useState('');
@@ -66,7 +93,107 @@ export function RoutePlannerPage() {
   const [weatherBannerError, setWeatherBannerError] = useState<string | null>(null);
   const weatherCounterRef = useRef(0);
 
+  // Phase 5 load weight & risk assessment state (no hardcoded default load weight)
+  const [loadWeightInput, setLoadWeightInput] = useState<string>('');
+  const [loadWeightError, setLoadWeightError] = useState<string | null>(null);
+  const [riskSummaryByRoute, setRiskSummaryByRoute] = useState<Record<string, RouteRiskSummaryData>>({});
+  const [riskByCheckpoint, setRiskByCheckpoint] = useState<Record<string, CheckpointRiskResult>>({});
+  const [riskErrorByRoute, setRiskErrorByRoute] = useState<Record<string, string>>({});
+  const [isLoadingRisk, setIsLoadingRisk] = useState(false);
+  const riskCounterRef = useRef(0);
+  const latestWeatherByCpRef = useRef<Record<string, CheckpointWeatherResult>>({});
+  const latestWeatherErrRef = useRef<Record<string, { status: WeatherAvailabilityStatus; message: string }>>({});
+
   const hasValidMapsKey = MAPS_JS_API_KEY.length > 0 && !MAPS_JS_API_KEY.startsWith('MY_');
+
+  const runRiskAssessment = useCallback(
+    async (
+      routeCheckpointResults: RouteCheckpoints[],
+      weatherMap: Record<string, CheckpointWeatherResult>,
+      weatherErrMap: Record<string, { status: WeatherAvailabilityStatus; message: string }>,
+      rawLoadWeight: string,
+    ) => {
+      const fetchId = ++riskCounterRef.current;
+      const parsedLoad = parseLoadWeightLbs(rawLoadWeight);
+
+      if (routeCheckpointResults.length === 0 || parsedLoad.value === null) {
+        setRiskSummaryByRoute({});
+        setRiskByCheckpoint({});
+        setRiskErrorByRoute({});
+        setIsLoadingRisk(false);
+        return;
+      }
+
+      setIsLoadingRisk(true);
+      setRiskSummaryByRoute({});
+      setRiskByCheckpoint({});
+      setRiskErrorByRoute({});
+
+      const nextSummaries: Record<string, RouteRiskSummaryData> = {};
+      const nextByCp: Record<string, CheckpointRiskResult> = {};
+      const nextErrors: Record<string, string> = {};
+
+      await Promise.all(
+        routeCheckpointResults.map(async (routeResult) => {
+          const routeWeatherErr = weatherErrMap[routeResult.route_id];
+          const riskResp = await fetchRouteRisk({
+            route_id: routeResult.route_id,
+            load_weight_lbs: parsedLoad.value as number,
+            checkpoints: routeResult.checkpoints.map((cp) => {
+              const w = weatherMap[cp.checkpoint_id];
+              return {
+                checkpoint_id: cp.checkpoint_id,
+                latitude: cp.latitude,
+                longitude: cp.longitude,
+                distance_from_start_miles: cp.distance_from_origin_miles,
+                estimated_arrival_time: cp.estimated_arrival_time,
+                weather_status: w?.weather_status ?? routeWeatherErr?.status ?? 'forecast_unavailable',
+                weather: w?.weather
+                  ? {
+                      wind_mph: w.weather.wind_mph,
+                      wind_kph: w.weather.wind_kph,
+                      precip_in: w.weather.precip_in,
+                      precip_mm: w.weather.precip_mm,
+                      snow_cm: w.weather.snow_cm,
+                      condition_text: w.weather.condition_text,
+                      weather_time: w.weather.weather_time,
+                    }
+                  : null,
+                message: w?.message ?? routeWeatherErr?.message ?? null,
+              };
+            }),
+          });
+
+          if (fetchId !== riskCounterRef.current) {
+            return;
+          }
+
+          if (!riskResp.success) {
+            nextErrors[routeResult.route_id] =
+              riskResp.errorMessage ?? 'Unable to calculate weather risk for this route.';
+            return;
+          }
+
+          if (riskResp.summary) {
+            nextSummaries[routeResult.route_id] = riskResp.summary;
+          }
+          for (const cpRisk of riskResp.checkpoints) {
+            nextByCp[cpRisk.checkpoint_id] = cpRisk;
+          }
+        }),
+      );
+
+      if (fetchId !== riskCounterRef.current) {
+        return;
+      }
+
+      setRiskSummaryByRoute(nextSummaries);
+      setRiskByCheckpoint(nextByCp);
+      setRiskErrorByRoute(nextErrors);
+      setIsLoadingRisk(false);
+    },
+    [],
+  );
 
   const runWeatherFetch = useCallback(async (routeCheckpointResults: RouteCheckpoints[]) => {
     const fetchId = ++weatherCounterRef.current;
@@ -145,7 +272,13 @@ export function RoutePlannerPage() {
     setWeatherErrorByRoute(nextErrors);
     setWeatherBannerError(globalConfigError);
     setIsLoadingWeather(false);
-  }, []);
+
+    latestWeatherByCpRef.current = nextByCp;
+    latestWeatherErrRef.current = nextErrors;
+
+    // Evaluate Phase 5 weather & load-weight risks across all routes (never blocks routing).
+    void runRiskAssessment(routeCheckpointResults, nextByCp, nextErrors, loadWeightInput);
+  }, [loadWeightInput, runRiskAssessment]);
 
   const runCheckpointGeneration = useCallback(
     async (
@@ -211,6 +344,12 @@ export function RoutePlannerPage() {
         setWeatherErrorByRoute({});
         setWeatherBannerError(null);
         setIsLoadingWeather(false);
+        setRiskSummaryByRoute({});
+        setRiskByCheckpoint({});
+        setRiskErrorByRoute({});
+        setIsLoadingRisk(false);
+        latestWeatherByCpRef.current = {};
+        latestWeatherErrRef.current = {};
         setCheckpointError(result.errorMessage ?? 'Unable to generate route checkpoints.');
         return;
       }
@@ -254,6 +393,38 @@ export function RoutePlannerPage() {
     return () => window.clearTimeout(timer);
   }, [departureDate, departureTime, intervalMiles, routes, runCheckpointGeneration]);
 
+  // Re-evaluate Phase 5 risk across all routes whenever the user changes truck load weight.
+  useEffect(() => {
+    const routeList = Object.values(checkpointsByRoute);
+    if (routeList.length === 0 || isLoadingWeather || isGeneratingCheckpoints) {
+      return;
+    }
+    const parsedLoad = parseLoadWeightLbs(loadWeightInput);
+    if (parsedLoad.value === null) {
+      setRiskSummaryByRoute({});
+      setRiskByCheckpoint({});
+      setRiskErrorByRoute({});
+      setLoadWeightError(parsedLoad.error);
+      return;
+    }
+    setLoadWeightError(null);
+    const timer = window.setTimeout(() => {
+      void runRiskAssessment(
+        routeList,
+        latestWeatherByCpRef.current,
+        latestWeatherErrRef.current,
+        loadWeightInput,
+      );
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    checkpointsByRoute,
+    isGeneratingCheckpoints,
+    isLoadingWeather,
+    loadWeightInput,
+    runRiskAssessment,
+  ]);
+
   const handleSelectRoute = useCallback((routeId: string) => {
     setSelectedRouteId(routeId);
     setSelectedCheckpoint(null);
@@ -281,6 +452,14 @@ export function RoutePlannerPage() {
       setErrorMessage('Destination must be different from the origin.');
       return;
     }
+
+    const parsedLoad = parseLoadWeightLbs(loadWeightInput);
+    if (parsedLoad.value === null) {
+      setErrorMessage(null);
+      setLoadWeightError(parsedLoad.error);
+      return;
+    }
+    setLoadWeightError(null);
 
     const departure = buildDepartureDateTime(departureDate, departureTime);
     if (departure.status === 'incomplete' || departure.status === 'invalid') {
@@ -312,6 +491,12 @@ export function RoutePlannerPage() {
       setWeatherErrorByRoute({});
       setWeatherBannerError(null);
       setIsLoadingWeather(false);
+      setRiskSummaryByRoute({});
+      setRiskByCheckpoint({});
+      setRiskErrorByRoute({});
+      setIsLoadingRisk(false);
+      latestWeatherByCpRef.current = {};
+      latestWeatherErrRef.current = {};
       setEtaNotice(null);
       setErrorMessage(result.errorMessage ?? 'Unable to compute routes.');
       return;
@@ -334,6 +519,7 @@ export function RoutePlannerPage() {
     : [];
   const departureState = buildDepartureDateTime(departureDate, departureTime);
   const localOffsetLabel = departureState.offsetLabel ?? getLocalTimezoneOffsetLabel();
+  const parsedLoadWeight = parseLoadWeightLbs(loadWeightInput);
 
   const plannerContent = (
     <div className="space-y-6">
@@ -385,6 +571,51 @@ export function RoutePlannerPage() {
               enableAutocomplete={hasValidMapsKey}
               disabled={isLoading}
             />
+
+            {/* Required Truck Load Weight (lbs) for Phase 5 risk assessment */}
+            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+              <label
+                htmlFor="load-weight-input"
+                className="text-xs font-medium text-slate-700 flex items-center gap-1.5"
+              >
+                <Truck className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span>Truck Load Weight (lbs)</span>
+                <span className="text-red-600" aria-hidden="true">*</span>
+              </label>
+              <input
+                id="load-weight-input"
+                type="number"
+                inputMode="decimal"
+                min="1"
+                step="any"
+                required
+                placeholder="e.g. 42000"
+                value={loadWeightInput}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setLoadWeightInput(next);
+                  const check = parseLoadWeightLbs(next);
+                  setLoadWeightError(next.trim() ? check.error : null);
+                }}
+                disabled={isLoading}
+                aria-invalid={Boolean(loadWeightError)}
+                aria-describedby={loadWeightError ? 'load-weight-error' : 'load-weight-helper'}
+                className="w-full h-9 px-3 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+              />
+              {loadWeightError && (
+                <div
+                  id="load-weight-error"
+                  role="alert"
+                  className="bg-red-50 border border-red-200 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-red-800"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="leading-snug">{loadWeightError}</p>
+                </div>
+              )}
+              <p id="load-weight-helper" className="text-[11px] text-slate-500">
+                Actual cargo weight carried (not maximum payload capacity). Used for wind risk rules across all routes.
+              </p>
+            </div>
 
             {/* Checkpoint Interval Selector */}
             <div className="pt-2 border-t border-slate-100 space-y-2">
@@ -570,6 +801,9 @@ export function RoutePlannerPage() {
                   isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
                   weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
                   weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
+                  riskSummary={riskSummaryByRoute[route.route_id] ?? null}
+                  isLoadingRisk={isLoadingRisk && Boolean(checkpointsByRoute[route.route_id])}
+                  riskErrorMessage={riskErrorByRoute[route.route_id] ?? null}
                   onSelect={handleSelectRoute}
                 />
               ))}
@@ -647,6 +881,12 @@ export function RoutePlannerPage() {
               routeWeatherErrorMessage={
                 selectedRouteId ? weatherErrorByRoute[selectedRouteId]?.message ?? null : null
               }
+              riskResult={riskByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null}
+              loadWeightLbs={parsedLoadWeight.value}
+              isLoadingRisk={isLoadingRisk}
+              routeRiskErrorMessage={
+                selectedRouteId ? riskErrorByRoute[selectedRouteId] ?? null : null
+              }
               onClose={() => setSelectedCheckpoint(null)}
             />
           )}
@@ -675,6 +915,17 @@ export function RoutePlannerPage() {
               <span className="text-slate-500">Click any marker for details</span>
             </div>
           )}
+
+          {/* Risk level legend (always uses text labels alongside color swatches) */}
+          <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
+            <span className="font-semibold text-slate-700">Risk levels:</span>
+            {RISK_LEGEND_ITEMS.map((item) => (
+              <span key={item.level} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${item.swatch}`} aria-hidden="true" />
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
         </div>
       </div>
     </div>

@@ -1,0 +1,36 @@
+import { RiskLevelBadge } from '@/components/RiskLevelBadge';
+import type { CheckpointRiskResult } from '@/types/risk';
+
+interface CheckpointRiskCardProps {
+  result: CheckpointRiskResult;
+}
+
+export function CheckpointRiskCard({ result }: CheckpointRiskCardProps) {
+  const displayLevel = result.final_risk ?? 'unavailable';
+
+  return (
+    <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2 text-xs">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-slate-900">Checkpoint Risk</span>
+          {result.risk_status === 'partial' && (
+            <span className="text-[10px] font-medium uppercase tracking-wide text-amber-800 bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded">
+              Partial data
+            </span>
+          )}
+        </div>
+        <RiskLevelBadge level={displayLevel} />
+      </div>
+
+      {result.reasons.length > 0 && (
+        <ul className="space-y-1 text-[11px] text-slate-700 list-disc pl-4">
+          {result.reasons.map((reason, idx) => (
+            <li key={`${result.checkpoint_id}-reason-${idx}`} className="leading-snug">
+              {reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

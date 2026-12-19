@@ -1,5 +1,7 @@
 import { CheckCircle2 } from 'lucide-react';
 import { CheckpointWeatherCard } from '@/components/CheckpointWeatherCard';
+import { RouteRiskSummary } from '@/components/RouteRiskSummary';
+import type { RouteRiskSummaryData } from '@/types/risk';
 import { getRouteColor, type RouteOption } from '@/types/routes';
 import type { RouteWeatherSummary, WeatherAvailabilityStatus } from '@/types/weather';
 
@@ -13,6 +15,9 @@ interface RouteCardProps {
   isLoadingWeather?: boolean;
   weatherErrorStatus?: WeatherAvailabilityStatus | null;
   weatherErrorMessage?: string | null;
+  riskSummary?: RouteRiskSummaryData | null;
+  isLoadingRisk?: boolean;
+  riskErrorMessage?: string | null;
   onSelect: (routeId: string) => void;
 }
 
@@ -26,6 +31,9 @@ export function RouteCard({
   isLoadingWeather = false,
   weatherErrorStatus = null,
   weatherErrorMessage = null,
+  riskSummary = null,
+  isLoadingRisk = false,
+  riskErrorMessage = null,
   onSelect,
 }: RouteCardProps) {
   const color = getRouteColor(index);
@@ -95,6 +103,15 @@ export function RouteCard({
           isLoading={isLoadingWeather}
           errorStatus={weatherErrorStatus}
           errorMessage={weatherErrorMessage}
+        />
+      )}
+
+      {(isLoadingRisk || riskSummary || riskErrorMessage) && (
+        <RouteRiskSummary
+          routeIndex={index}
+          summary={riskSummary}
+          isLoading={isLoadingRisk}
+          errorMessage={riskErrorMessage}
         />
       )}
 

@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 4: Weather Integration
+# Weather-Aware Truck Routing — Phase 5: Weather Risk Assessment Engine
 
 A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API), and **WeatherAPI.com** (`forecast.json`).
 
-Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Risk classification, load-based rules, recommendations, and heatmaps remain deferred to later phases.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Phase 5 adds an independent, explainable weather risk assessment engine (`POST /api/risk/route/`) evaluating wind, rain, snow, and truck load-weight rules across all routes with midpoint distance-exposure summaries. Route ranking, recommendations, and heatmaps remain deferred to later phases.
 
 ---
 
@@ -54,12 +54,26 @@ weather-truck-routing/
 │   │   │   ├── serializers.py
 │   │   │   ├── urls.py
 │   │   │   └── views.py
-│   │   └── weather/
+│   │   ├── weather/
+│   │   │   ├── services/
+│   │   │   │   ├── weatherapi_client.py      # WeatherAPI.com v1 forecast.json client
+│   │   │   │   └── weather_service.py        # Epoch matching, caching, normalization, summaries
+│   │   │   ├── tests/
+│   │   │   │   └── test_weather.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py
+│   │   │   ├── serializers.py
+│   │   │   ├── urls.py
+│   │   │   └── views.py
+│   │   └── risk_engine/
 │   │       ├── services/
-│   │       │   ├── weatherapi_client.py      # WeatherAPI.com v1 forecast.json client
-│   │       │   └── weather_service.py        # Epoch matching, caching, normalization, summaries
+│   │       │   ├── risk_calculator.py        # Centralized thresholds & hazard classifiers
+│   │       │   ├── load_risk_rules.py        # Isolated truck load-weight wind rules
+│   │       │   └── route_risk_analyzer.py    # Checkpoint risk, summaries, distance exposure
 │   │       ├── tests/
-│   │       │   └── test_weather.py
+│   │       │   ├── test_risk_calculator.py
+│   │       │   ├── test_load_risk_rules.py
+│   │       │   └── test_route_risk_analyzer.py
 │   │       ├── apps.py
 │   │       ├── models.py
 │   │       ├── serializers.py
@@ -435,6 +449,108 @@ WEATHERAPI_MAX_FORECAST_DAYS=14
 
 **Caching Strategy:** Uses Django's built-in `LocMemCache` (no Redis required) keyed by rounded coordinate grid cell (`~1.1 km` precision) and required forecast `days`, plus per-request deduplication so checkpoints in the same grid cell share one upstream API call.
 
+### `POST /api/risk/route/` (Phase 5 — Weather Risk Assessment Engine)
+
+Evaluates driving risk independently of WeatherAPI by consuming normalized Phase 4 checkpoint weather data and the truck's actual load weight in pounds (`load_weight_lbs`). Does not make external API calls.
+
+#### Risk Classification Thresholds (evaluated without pre-rounding)
+
+| Hazard | Low | Moderate | High | Severe | No Travel |
+| --- | --- | --- | --- | --- | --- |
+| **Wind (mph)** | `< 25` | `25 – <35` | `35 – <45` | `45 – <55` | `>= 55` |
+| **Rain (in/hr)** | `< 0.10` | `0.10 – 0.25` | `> 0.25 – 0.50` | `> 0.50 – 1.00` | `> 1.00` |
+| **Snow (in/hr)** | `< 0.5` | `0.5 – 1.0` | `> 1.0 – 2.0` | `> 2.0 – 3.0` | `> 3.0` |
+
+Exact unit conversions are applied only when the source unit is explicitly known (`snow_cm / 2.54`, `precip_mm / 25.4`, `wind_kph / 1.609344`). Snowfall intensity is never inferred from `condition_text`.
+
+#### Load-Weight Wind Rules (`backend/apps/risk_engine/services/load_risk_rules.py`)
+
+- **Wind >= 55 mph:** `No Travel` for every load weight.
+- **Wind 45–54 mph AND load > 30,000 lb:** Escalated to `No Travel`.
+- **Wind 35–44 mph AND load > 40,000 lb:** Escalated to `Severe`.
+- Rain and snow thresholds are applied independently of load weight.
+
+Severity order: `Low < Moderate < High < Severe < No Travel`.
+
+#### Missing Weather Handling
+
+- If `weather_status != "available"`, `weather` is `null`, or all three measurements are `null`, the checkpoint returns `risk_status: "unavailable"` with `final_risk: null` and is **never** counted as `Low`.
+- If only 1–2 measurements are available, the checkpoint returns `risk_status: "partial"`, computes risk from the available measurements only, and explicitly lists `missing_measurements`.
+
+#### Example Request
+
+```json
+{
+  "route_id": "route-1",
+  "load_weight_lbs": 42000,
+  "checkpoints": [
+    {
+      "checkpoint_id": "cp-001",
+      "distance_from_start_miles": 0,
+      "estimated_arrival_time": "2026-12-20T08:30:00+05:30",
+      "weather_status": "available",
+      "weather": { "wind_mph": 40, "precip_in": 0.05, "snowfall_in_per_hour": 0.0 }
+    },
+    {
+      "checkpoint_id": "cp-002",
+      "distance_from_start_miles": 25,
+      "estimated_arrival_time": "2026-12-20T09:30:00+05:30",
+      "weather_status": "available",
+      "weather": { "wind_mph": 47, "precip_in": 0.12, "snowfall_in_per_hour": 0.0 }
+    }
+  ]
+}
+```
+
+#### Example Response — `HTTP 200 OK`
+
+```json
+{
+  "success": true,
+  "route_id": "route-1",
+  "load_weight_lbs": 42000,
+  "risk_summary": {
+    "total_checkpoints": 2,
+    "assessed_checkpoints": 2,
+    "partial_checkpoints": 0,
+    "unavailable_checkpoints": 0,
+    "low": 0,
+    "moderate": 0,
+    "high": 0,
+    "severe": 1,
+    "no_travel": 1,
+    "highest_risk": "no_travel",
+    "distance_exposure_miles": { "low": 0.0, "moderate": 0.0, "high": 0.0, "severe": 12.5, "no_travel": 12.5, "unavailable": 0.0 },
+    "total_distance_miles": 25.0,
+    "distance_note": "Estimated risk-exposure distance allocated across route checkpoints using midpoint segments derived from actual checkpoint distances."
+  },
+  "checkpoints": [
+    {
+      "checkpoint_id": "cp-001",
+      "risk_status": "assessed",
+      "wind_risk": "high",
+      "rain_risk": "low",
+      "snow_risk": "low",
+      "load_adjustment": "severe",
+      "final_risk": "severe",
+      "missing_measurements": [],
+      "estimated_risk_exposure_miles": 12.5
+    }
+  ]
+}
+```
+
+#### Running Phase 5 Tests
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test apps.risk_engine
+python manage.py test
+```
+
 ---
 
 ## Troubleshooting
@@ -449,14 +565,15 @@ WEATHERAPI_MAX_FORECAST_DAYS=14
 | `POST /api/routes/` returns `403` | Routes API disabled or key restricted | Enable **Routes API** in Google Cloud Console and check API key restrictions/billing. |
 | `POST /api/weather/route/` returns `503` | Missing `WEATHERAPI_KEY` on server | Set `WEATHERAPI_KEY` in `backend/.env` and restart Django. |
 | Checkpoints show `forecast_unavailable` | Arrival time outside forecast horizon or plan limit | WeatherAPI free tier supports ~3 days hourly (`forecast.json` max 14 days on paid plans); past dates and 14–300 day `future.json` (Pro+) are not substituted with current weather. |
+| `POST /api/risk/route/` returns `400` | Invalid or missing `load_weight_lbs` / checkpoint data | Supply a positive numeric `load_weight_lbs` and 1–200 unique checkpoints. |
 | Autocomplete dropdown stays empty | `Places API (New)` disabled on browser key | Enable **Places API (New)** on `VITE_GOOGLE_MAPS_API_KEY` or type locations manually. |
 
 ---
 
-## Phase 4 Scope & Known Limitations
+## Phase 5 Scope & Known Limitations
 
-- **Active in Phase 4:** Server-side WeatherAPI.com `forecast.json` integration, UTC-epoch arrival-time matching with timezone preservation, `LocMemCache` coordinate caching, nullable normalized weather fields, checkpoint weather details panel, and non-risk route weather summaries.
-- **Forecast Horizon Limitation:** `forecast.json` covers up to 14 days (typically 3 days on WeatherAPI free plans). Arrival times in the past or beyond the provider's returned forecast range explicitly return `forecast_unavailable` rather than substituting current weather. Long-range `future.json` (14–300 days, 3-hourly, Pro+ plan) and `history.json` are not queried in Phase 4.
-- **ETA Approximation:** Checkpoint arrival times use linear proportional travel-time interpolation and may differ from actual arrival times due to traffic, stops, grades, and road conditions.
+- **Active in Phase 5:** Independent wind/rain/snow risk classification, isolated truck load-weight wind rules, checkpoint and route risk summaries, partial/unavailable handling, midpoint estimated distance-exposure breakdown, required `Truck Load Weight (lbs)` input, and risk legend.
+- **Forecast Horizon Limitation:** WeatherAPI `forecast.json` covers up to 14 days (typically ~3 days on free plans). Out-of-range checkpoints remain `unavailable` in the risk engine and are never treated as `Low` risk.
+- **ETA & Exposure Approximation:** Checkpoint arrival times use proportional interpolation, and distance-exposure values use midpoint segments derived from actual checkpoint distances.
 - **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**.
-- **Deferred to Phase 5+:** Risk classification (wind/rain/snow), load-weight rules, severe/no-travel decisions, route ranking/recommendations, and weather heatmaps.
+- **Deferred to Phase 6+:** Automatic best-route selection, route ranking, alternative route recommendations, weather heatmaps, 0–48-hour forecast sliders, and traffic prediction.

@@ -1,6 +1,8 @@
 import { Clock, Compass, Flag, MapPin, X } from 'lucide-react';
+import { RiskBreakdown } from '@/components/RiskBreakdown';
 import { WeatherDetailsPanel } from '@/components/WeatherDetailsPanel';
 import type { CheckpointItem } from '@/types/checkpoints';
+import type { CheckpointRiskResult } from '@/types/risk';
 import type { CheckpointWeatherResult, WeatherAvailabilityStatus } from '@/types/weather';
 
 interface CheckpointDetailsPanelProps {
@@ -10,6 +12,10 @@ interface CheckpointDetailsPanelProps {
   isLoadingWeather?: boolean;
   routeWeatherErrorStatus?: WeatherAvailabilityStatus | null;
   routeWeatherErrorMessage?: string | null;
+  riskResult?: CheckpointRiskResult | null;
+  loadWeightLbs?: number | null;
+  isLoadingRisk?: boolean;
+  routeRiskErrorMessage?: string | null;
   onClose: () => void;
 }
 
@@ -40,6 +46,10 @@ export function CheckpointDetailsPanel({
   isLoadingWeather = false,
   routeWeatherErrorStatus = null,
   routeWeatherErrorMessage = null,
+  riskResult = null,
+  loadWeightLbs = null,
+  isLoadingRisk = false,
+  routeRiskErrorMessage = null,
   onClose,
 }: CheckpointDetailsPanelProps) {
   return (
@@ -124,6 +134,13 @@ export function CheckpointDetailsPanel({
         isLoading={isLoadingWeather}
         routeErrorStatus={routeWeatherErrorStatus}
         routeErrorMessage={routeWeatherErrorMessage}
+      />
+
+      <RiskBreakdown
+        result={riskResult}
+        loadWeightLbs={loadWeightLbs}
+        isLoading={isLoadingRisk}
+        errorMessage={routeRiskErrorMessage}
       />
     </section>
   );
