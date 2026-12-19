@@ -2,9 +2,61 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Any
+
 from rest_framework import serializers
 
 from apps.checkpoints.services.checkpoint_generator import ALLOWED_INTERVAL_MILES
+
+
+class OffsetPreservingDateTimeField(serializers.Field):
+    """
+    ISO-8601 datetime field that preserves the supplied timezone offset.
+
+    DRF's built-in DateTimeField calls enforce_timezone(), which converts
+    timezone-aware inputs to Django's configured TIME_ZONE (UTC). This field
+    validates timezone-aware ISO-8601 timestamps directly via datetime.fromisoformat
+    so the original offset is retained throughout ETA calculations and output.
+    """
+
+    def to_internal_value(self, value: Any) -> datetime:
+        if isinstance(value, datetime):
+            if value.tzinfo is None or value.utcoffset() is None:
+                raise serializers.ValidationError(
+                    "Departure date/time must include a timezone offset (e.g. +05:30, -04:00, or Z)."
+                )
+            return value
+
+        if not isinstance(value, str):
+            raise serializers.ValidationError(
+                "Invalid departure date/time. Expected an ISO-8601 string with timezone offset."
+            )
+
+        raw = value.strip()
+        if not raw:
+            raise serializers.ValidationError("Departure date/time cannot be blank.")
+
+        # Support trailing 'Z'/'z' consistently across Python 3.10+.
+        normalized = f"{raw[:-1]}+00:00" if raw.endswith(("Z", "z")) else raw
+        try:
+            parsed = datetime.fromisoformat(normalized)
+        except ValueError as exc:
+            raise serializers.ValidationError(
+                "Invalid departure date/time. Use ISO-8601 format with timezone offset."
+            ) from exc
+
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise serializers.ValidationError(
+                "Departure date/time must include a timezone offset (e.g. +05:30, -04:00, or Z)."
+            )
+
+        return parsed
+
+    def to_representation(self, value: Any) -> str | None:
+        if value is None:
+            return None
+        return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
 class RouteCheckpointInputSerializer(serializers.Serializer):
@@ -21,7 +73,9 @@ class CheckpointGenerationRequestSerializer(serializers.Serializer):
 
     routes = RouteCheckpointInputSerializer(many=True, allow_empty=False)
     interval_miles = serializers.IntegerField(default=25)
-    departure_datetime = serializers.DateTimeField(required=False, allow_null=True, default=None)
+    departure_datetime = OffsetPreservingDateTimeField(
+        required=False, allow_null=True, default=None
+    )
 
     def validate_interval_miles(self, value: int) -> int:
         if value not in ALLOWED_INTERVAL_MILES:
