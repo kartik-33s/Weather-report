@@ -1,0 +1,67 @@
+import axios from 'axios';
+import { apiClient } from '@/services/apiClient';
+import type {
+  RouteWeatherApiResponse,
+  RouteWeatherFetchResult,
+  RouteWeatherRequest,
+} from '@/types/weather';
+
+/**
+ * Call backend POST /api/weather/route/ via Axios.
+ * Never calls WeatherAPI directly from the browser so WEATHERAPI_KEY remains server-side.
+ */
+export async function fetchRouteWeather(
+  request: RouteWeatherRequest,
+): Promise<RouteWeatherFetchResult> {
+  try {
+    const response = await apiClient.post<RouteWeatherApiResponse>(
+      '/api/weather/route/',
+      request,
+      { timeout: 25000 },
+    );
+    const data = response.data;
+
+    return {
+      success: Boolean(data?.success),
+      routeId: data?.route_id ?? request.route_id,
+      summary: data?.weather_summary ?? null,
+      checkpoints: Array.isArray(data?.checkpoints) ? data.checkpoints : [],
+      errorStatus: data?.success ? null : data?.weather_status ?? 'api_error',
+      errorMessage: data?.success ? null : data?.error ?? 'Unable to retrieve route weather.',
+      errorCode: data?.code ?? null,
+      httpStatus: response.status,
+    };
+  } catch (error: unknown) {
+    if (axios.isAxiosError<RouteWeatherApiResponse>(error)) {
+      const body = error.response?.data;
+      const fallbackMessage =
+        error.code === 'ECONNABORTED'
+          ? 'Weather request timed out. Routes and checkpoints remain available.'
+          : 'Unable to reach the weather service. Routes and checkpoints remain available.';
+
+      return {
+        success: false,
+        routeId: request.route_id,
+        summary: null,
+        checkpoints: [],
+        errorStatus:
+          body?.weather_status ??
+          (error.response?.status === 503 ? 'configuration_error' : 'api_error'),
+        errorMessage: body?.error ?? fallbackMessage,
+        errorCode: body?.code ?? null,
+        httpStatus: error.response?.status ?? null,
+      };
+    }
+
+    return {
+      success: false,
+      routeId: request.route_id,
+      summary: null,
+      checkpoints: [],
+      errorStatus: 'api_error',
+      errorMessage: 'Unexpected error occurred while retrieving route weather.',
+      errorCode: null,
+      httpStatus: null,
+    };
+  }
+}

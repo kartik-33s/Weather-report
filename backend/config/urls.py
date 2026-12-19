@@ -8,4 +8,5 @@ urlpatterns = [
     path("api/", include("core.urls")),
     path("api/", include("apps.routes.urls")),
     path("api/", include("apps.checkpoints.urls")),
+    path("api/", include("apps.weather.urls")),
 ]

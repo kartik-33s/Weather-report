@@ -56,6 +56,7 @@ LOCAL_APPS = [
     "core.apps.CoreConfig",
     "apps.routes.apps.RoutesConfig",
     "apps.checkpoints.apps.CheckpointsConfig",
+    "apps.weather.apps.WeatherConfig",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -137,9 +138,21 @@ REST_FRAMEWORK = {
     ],
 }
 
-# External API keys (GOOGLE_MAPS_API_KEY used server-side by Routes API; WEATHERAPI_KEY reserved for later phase)
+# In-process cache backend (no Redis required for local SQLite development)
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "weather-truck-routing-cache",
+    }
+}
+
+# External API keys & service configuration (server-side only; never expose to frontend)
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 WEATHERAPI_KEY = os.getenv("WEATHERAPI_KEY", "")
+WEATHERAPI_BASE_URL = os.getenv("WEATHERAPI_BASE_URL", "https://api.weatherapi.com/v1")
+WEATHERAPI_TIMEOUT_SECONDS = int(os.getenv("WEATHERAPI_TIMEOUT_SECONDS", "10"))
+WEATHERAPI_CACHE_TTL_SECONDS = int(os.getenv("WEATHERAPI_CACHE_TTL_SECONDS", "1800"))
+WEATHERAPI_MAX_FORECAST_DAYS = int(os.getenv("WEATHERAPI_MAX_FORECAST_DAYS", "14"))
 
 # Structured logging
 LOGGING = {
