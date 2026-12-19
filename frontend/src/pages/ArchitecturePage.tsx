@@ -9,11 +9,11 @@ const REPO_TREE: DirectoryNode[] = [
     kind: 'folder',
     description: 'Standalone React + TypeScript + Vite client application.',
     children: [
-      { name: 'src/components/', path: 'frontend/src/components', kind: 'folder', description: 'Reusable layout, status, and response viewer components.' },
-      { name: 'src/pages/', path: 'frontend/src/pages', kind: 'folder', description: 'System Health, Architecture, and Environment views.' },
-      { name: 'src/services/', path: 'frontend/src/services', kind: 'folder', description: 'Axios client instance and health API service layer.' },
-      { name: 'src/hooks/', path: 'frontend/src/hooks', kind: 'folder', description: 'Custom React hooks for health check polling and state.' },
-      { name: 'src/types/', path: 'frontend/src/types', kind: 'folder', description: 'Shared TypeScript interfaces without any types.' },
+      { name: 'src/components/', path: 'frontend/src/components', kind: 'folder', description: 'Layout, StatusIndicator, ResponseViewer, LocationInput, RouteCard, RouteMap.' },
+      { name: 'src/pages/', path: 'frontend/src/pages', kind: 'folder', description: 'Route Planner, System Health, Architecture, and Environment views.' },
+      { name: 'src/services/', path: 'frontend/src/services', kind: 'folder', description: 'Axios client, health API service, and routes API service.' },
+      { name: 'src/hooks/', path: 'frontend/src/hooks', kind: 'folder', description: 'Hooks for health check polling and Places API (New) autocomplete.' },
+      { name: 'src/types/', path: 'frontend/src/types', kind: 'folder', description: 'Shared TypeScript interfaces for health and route options.' },
       { name: 'src/utils/', path: 'frontend/src/utils', kind: 'folder', description: 'Formatting helpers for timestamps and endpoint URLs.' },
       { name: '.env.example', path: 'frontend/.env.example', kind: 'file', description: 'Frontend placeholder variables (VITE_API_BASE_URL, VITE_GOOGLE_MAPS_API_KEY).' },
     ],
@@ -25,8 +25,12 @@ const REPO_TREE: DirectoryNode[] = [
     description: 'Modular Django 5.2 + Django REST Framework API server.',
     children: [
       { name: 'config/settings/', path: 'backend/config/settings', kind: 'folder', description: 'Split base, development, and production environment settings.' },
-      { name: 'config/urls.py', path: 'backend/config/urls.py', kind: 'file', description: 'Root router exposing admin/ and api/ routes.' },
-      { name: 'apps/', path: 'backend/apps', kind: 'folder', description: 'Reserved package for future routing, weather, and risk apps.' },
+      { name: 'config/urls.py', path: 'backend/config/urls.py', kind: 'file', description: 'Root router exposing admin/, api/health/, and api/routes/.' },
+      { name: 'apps/routes/services/google_routes_service.py', path: 'backend/apps/routes/services/google_routes_service.py', kind: 'file', description: 'Server-side client calling Google Routes API computeRoutes (up to 3 alternatives).' },
+      { name: 'apps/routes/serializers.py', path: 'backend/apps/routes/serializers.py', kind: 'file', description: 'DRF request validation and normalized route option serializers.' },
+      { name: 'apps/routes/views.py', path: 'backend/apps/routes/views.py', kind: 'file', description: 'Thin DRF RoutesView mounted at POST /api/routes/.' },
+      { name: 'apps/routes/urls.py', path: 'backend/apps/routes/urls.py', kind: 'file', description: 'Routes endpoint URL registration.' },
+      { name: 'apps/routes/tests.py', path: 'backend/apps/routes/tests.py', kind: 'file', description: 'Mocked unit tests for validation, error mapping, timeout, and key safety.' },
       { name: 'core/services/health_service.py', path: 'backend/core/services/health_service.py', kind: 'file', description: 'Executes SELECT 1 against SQLite and formats 200/503 payload.' },
       { name: 'core/views.py', path: 'backend/core/views.py', kind: 'file', description: 'Thin DRF HealthCheckView mounted at GET /api/health/.' },
       { name: 'core/tests.py', path: 'backend/core/tests.py', kind: 'file', description: 'Automated tests verifying HTTP 200, SQL execution, and HTTP 503 failure.' },
@@ -38,13 +42,13 @@ const REPO_TREE: DirectoryNode[] = [
     name: '.gitignore',
     path: '.gitignore',
     kind: 'file',
-    description: 'Excludes all .env files, Python bytecode, virtualenvs, and build artifacts.',
+    description: 'Excludes all .env files, SQLite database, Python bytecode, virtualenvs, and build artifacts.',
   },
   {
     name: 'README.md',
     path: 'README.md',
     kind: 'file',
-    description: 'Developer setup guide with Windows PowerShell commands and troubleshooting.',
+    description: 'Developer setup guide with Windows PowerShell commands, API contracts, and troubleshooting.',
   },
 ];
 
@@ -52,10 +56,11 @@ const SCOPE_ITEMS: ScopeBoundaryItem[] = [
   { capability: 'React + TypeScript + Vite + Tailwind + Router', status: 'Implemented', phase: 'Phase 1', notes: 'Working layout, Axios client, health dashboard, loading and error states.' },
   { capability: 'Django 5.2 + DRF + SQLite foundation', status: 'Implemented', phase: 'Phase 1', notes: 'Modular settings, CORS for localhost:5173, GET /api/health/ with SELECT 1 check.' },
   { capability: 'Zero-server local SQLite database', status: 'Implemented', phase: 'Phase 1', notes: 'Stores database at backend/db.sqlite3 via BASE_DIR (gitignored, no Docker or DB server required).' },
-  { capability: 'Google Maps, Geocoding, Routes & WeatherAPI keys', status: 'Configuration only', phase: 'Phase 1', notes: 'Env variable placeholders only; no external API calls yet.' },
-  { capability: 'Route generation, geocoding & checkpoints', status: 'Deferred', phase: 'Phase 2+', notes: 'Strictly excluded from Phase 1.' },
-  { capability: 'Weather forecasts, ETA & risk classification', status: 'Deferred', phase: 'Phase 2+', notes: 'Strictly excluded from Phase 1.' },
-  { capability: 'Load-based rules, recommendations & heatmaps', status: 'Deferred', phase: 'Phase 3+', notes: 'Strictly excluded from Phase 1.' },
+  { capability: 'Google Routes API backend (POST /api/routes/)', status: 'Implemented', phase: 'Phase 2', notes: 'Computes up to 3 DRIVE-mode route alternatives with minimal field mask and safe error mapping. Does not enforce commercial truck size/weight/axle restrictions.' },
+  { capability: 'Interactive Google Map & Places autocomplete', status: 'Implemented', phase: 'Phase 2', notes: 'Uses @vis.gl/react-google-maps, AdvancedMarker pins, distinct route polylines, bounds fitting, and optional Places API (New) autocomplete.' },
+  { capability: 'WeatherAPI configuration & forecasts', status: 'Configuration only', phase: 'Phase 3+', notes: 'Env variable placeholder only; no weather API calls or checkpoints yet.' },
+  { capability: 'ETA weather adjustments, risk scoring & heatmaps', status: 'Deferred', phase: 'Phase 3+', notes: 'Strictly excluded from Phase 2.' },
+  { capability: 'Load-based rules & recommendation engine', status: 'Deferred', phase: 'Phase 3+', notes: 'Strictly excluded from Phase 2.' },
 ];
 
 export function ArchitecturePage() {
@@ -75,7 +80,7 @@ export function ArchitecturePage() {
           Architecture
         </h1>
         <p className="text-sm text-slate-600">
-          Modular repository structure and strict Phase 1 scope boundaries.
+          Modular repository structure and Phase 1–2 scope boundaries.
         </p>
       </div>
 

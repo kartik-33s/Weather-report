@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 1: Project Foundation
+# Weather-Aware Truck Routing — Phase 2: Google Maps Routes API Integration
 
-A production-oriented full-stack foundation built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, and **SQLite** (no PostgreSQL server or Docker required).
+A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), and **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API).
 
-Phase 1 implements project architecture, environment configuration, real SQLite connectivity checks, automated health tests, and a clean system health dashboard. Routing, geocoding, weather calls, ETA calculations, risk engines, and recommendations are intentionally deferred to subsequent phases.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Weather forecasts, checkpoints, ETA weather adjustments, risk scoring, load-based rules, recommendation engines, and heatmaps remain deferred to later phases.
 
 ---
 
@@ -12,11 +12,11 @@ Phase 1 implements project architecture, environment configuration, real SQLite 
 weather-truck-routing/
 ├── frontend/
 │   ├── src/
-│   │   ├── components/       # Layout, StatusIndicator, ResponseViewer
-│   │   ├── pages/            # HealthDashboardPage, ArchitecturePage, EnvironmentPage
-│   │   ├── services/         # apiClient (Axios), healthService
-│   │   ├── hooks/            # useHealthCheck
-│   │   ├── types/            # Shared TypeScript interfaces
+│   │   ├── components/       # Layout, StatusIndicator, ResponseViewer, LocationInput, RouteCard, RouteMap
+│   │   ├── pages/            # RoutePlannerPage, HealthDashboardPage, ArchitecturePage, EnvironmentPage
+│   │   ├── services/         # apiClient (Axios), healthService, routesService
+│   │   ├── hooks/            # useHealthCheck, useAutocompleteSuggestions
+│   │   ├── types/            # Shared TypeScript interfaces (health, routes)
 │   │   ├── utils/            # Timestamp, latency, URL formatters
 │   │   ├── App.tsx
 │   │   ├── index.css
@@ -35,7 +35,15 @@ weather-truck-routing/
 │   │   ├── asgi.py
 │   │   ├── urls.py
 │   │   └── wsgi.py
-│   ├── apps/                 # Reserved for Phase 2+ domain apps
+│   ├── apps/
+│   │   └── routes/
+│   │       ├── services/
+│   │       │   └── google_routes_service.py  # Routes API computeRoutes client
+│   │       ├── apps.py
+│   │       ├── serializers.py
+│   │       ├── tests.py
+│   │       ├── urls.py
+│   │       └── views.py
 │   ├── core/
 │   │   ├── services/
 │   │   │   └── health_service.py
@@ -155,20 +163,36 @@ To reset the local development database completely, stop Django, delete `backend
 | Service | URL / Location |
 | --- | --- |
 | React Frontend | `http://localhost:5173` |
+| Route Planner View | `http://localhost:5173/routes` |
 | Django Backend API | `http://localhost:8000` |
 | Health Check Endpoint | `http://127.0.0.1:8000/api/health/` |
+| Route Computation Endpoint | `http://127.0.0.1:8000/api/routes/` |
 | SQLite Database File | `backend/db.sqlite3` |
+
+---
+
+## Google Maps Platform Key Setup (Phase 2)
+
+Use **two separate Google Cloud API keys** with strict restrictions (never commit real keys to Git):
+
+| Key Variable | File | APIs to Enable | Recommended Restriction |
+| --- | --- | --- | --- |
+| `GOOGLE_MAPS_API_KEY` | `backend/.env` (server only) | **Routes API** | Application restriction: IP addresses (in production); API restriction: Routes API only |
+| `VITE_GOOGLE_MAPS_API_KEY` | `frontend/.env` (browser) | **Maps JavaScript API**, **Places API (New)** | Application restriction: HTTP referrers (e.g., `http://localhost:5173/*`); API restriction: Maps JavaScript API & Places API (New) |
+
+- The browser **never** calls the Google Routes API directly; all route computation goes through `POST /api/routes/`.
+- If `Places API (New)` is disabled or unavailable for your key, the Route Planner silently falls back to plain manual origin/destination text entry.
 
 ---
 
 ## Environment Matrix: AI Studio Cloud Preview vs. Local Windows
 
-| Environment | Server Handling `/api/health/` | Database Check Method | Frontend `VITE_API_BASE_URL` | Resulting Request URL |
+| Environment | Server Handling `/api/*` | Database Check Method | Frontend `VITE_API_BASE_URL` | Resulting Request URL |
 | --- | --- | --- | --- | --- |
-| **Google AI Studio Preview** | Express (`server.ts`, port `3000`) | Real SQLite `SELECT 1` via `node:sqlite` on `backend/db.sqlite3` | `""` (empty / unset) | Same-origin `/api/health/` |
-| **Local Windows Development** | Django 5.2 DRF (`backend/`, port `8000`) | Real SQLite `SELECT 1` via Django `sqlite3` backend on `backend/db.sqlite3` | `http://localhost:8000` | `http://localhost:8000/api/health/` |
+| **Google AI Studio Preview** | Express (`server.ts`, port `3000`) | Real SQLite `SELECT 1` via `node:sqlite` on `backend/db.sqlite3` | `""` (empty / unset) | Same-origin `/api/health/`, `/api/routes/` |
+| **Local Windows Development** | Django 5.2 DRF (`backend/`, port `8000`) | Real SQLite `SELECT 1` via Django `sqlite3` backend on `backend/db.sqlite3` | `http://localhost:8000` | `http://localhost:8000/api/health/`, `http://localhost:8000/api/routes/` |
 
-> Do **not** set `VITE_API_BASE_URL="/api"` because `healthService.ts` already appends `/api/health/`. Leave it empty (`""`) for same-origin requests in the cloud preview.
+> Do **not** set `VITE_API_BASE_URL="/api"` because `healthService.ts` and `routesService.ts` already append `/api/...`. Leave it empty (`""`) for same-origin requests in the cloud preview.
 
 ---
 
@@ -201,6 +225,53 @@ Executes a real `SELECT 1` query against `backend/db.sqlite3` to verify SQLite c
 }
 ```
 
+### `POST /api/routes/`
+
+Calls Google Routes API (`https://routes.googleapis.com/directions/v2:computeRoutes`) server-side with `travelMode: "DRIVE"`, `routingPreference: "TRAFFIC_AWARE"`, `computeAlternativeRoutes: true`, `units: "METRIC"`, and a minimal `X-Goog-FieldMask`. Returns up to **3** route alternatives when Google provides them.
+
+**Request body**
+
+```json
+{
+  "origin": "Palampur, Himachal Pradesh, India",
+  "destination": "Chandigarh, India"
+}
+```
+
+**Success response — `HTTP 200 OK`**
+
+```json
+{
+  "success": true,
+  "routes": [
+    {
+      "route_id": "route_1",
+      "distance_meters": 245000,
+      "duration_seconds": 21600,
+      "distance_text": "245 km",
+      "duration_text": "6 hrs",
+      "encoded_polyline": "...",
+      "summary": "NH 154 and NH 503",
+      "route_labels": ["DEFAULT_ROUTE"],
+      "origin_location": { "lat": 32.1109, "lng": 76.5363 },
+      "destination_location": { "lat": 30.7333, "lng": 76.7794 }
+    }
+  ],
+  "notice": "Routes use Google Routes API standard DRIVE mode and are not validated for commercial truck height, width, weight, axle, or restricted-road limits."
+}
+```
+
+**Error status codes**
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Missing or invalid `origin`/`destination`, or Google Routes API rejected the request |
+| `403` | Server Google Maps API key rejected, restricted, or Routes API is not enabled |
+| `429` | Google Routes API quota exceeded (`RESOURCE_EXHAUSTED`) |
+| `502` | Unexpected upstream error or malformed response from Google Routes API |
+| `503` | `GOOGLE_MAPS_API_KEY` is not configured on the server |
+| `504` | Upstream Google Routes API request timed out (12 s limit) |
+
 ---
 
 ## Troubleshooting
@@ -211,9 +282,14 @@ Executes a real `SELECT 1` query against `backend/db.sqlite3` to verify SQLite c
 | `no such table` error | Migrations have not been applied yet | Activate `venv` in `backend/` and run `python manage.py migrate`. |
 | `database is locked` | Another tool is holding a write transaction on `backend/db.sqlite3` | Close external SQLite browser write locks and restart the Django server. |
 | Browser shows CORS error | Frontend running on an unlisted origin | Add the frontend URL to `CORS_ALLOWED_ORIGINS` in `backend\.env` and restart Django. |
+| `POST /api/routes/` returns `503` | Missing `GOOGLE_MAPS_API_KEY` on server | Set `GOOGLE_MAPS_API_KEY` in `backend/.env` and restart Django. |
+| `POST /api/routes/` returns `403` | Routes API disabled or key restricted | Enable **Routes API** in Google Cloud Console and check API key restrictions/billing. |
+| Autocomplete dropdown stays empty | `Places API (New)` disabled on browser key | Enable **Places API (New)** on `VITE_GOOGLE_MAPS_API_KEY` or type locations manually. |
 
 ---
 
-## Phase 1 Scope Notes
+## Phase 2 Scope & Known Limitations
 
-External APIs (**Google Maps Platform**, **Google Geocoding API**, **Google Routes API**, and **WeatherAPI**) are configured as environment variable placeholders only. Route generation, weather checkpoints, ETA calculations, risk engines, and heatmaps belong to later phases.
+- **Active in Phase 2:** Google Routes API (`POST /api/routes/`), interactive Google Map (`@vis.gl/react-google-maps`), optional Places API (New) autocomplete, distinct route polylines, bounds fitting, and route selection.
+- **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**. Commercial truck restriction validation is outside standard `DRIVE` routing.
+- **Deferred to Phase 3+:** WeatherAPI calls, route checkpoints, ETA weather adjustments, risk scoring, load-based rules, recommendation algorithms, and weather heatmaps.

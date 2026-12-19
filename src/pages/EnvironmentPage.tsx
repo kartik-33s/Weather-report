@@ -31,9 +31,9 @@ const ENV_VARIABLES: EnvironmentVariableItem[] = [
   {
     name: 'GOOGLE_MAPS_API_KEY',
     scope: 'backend',
-    required: false,
+    required: true,
     visibility: 'Server only',
-    purpose: 'Server-side Geocoding and Routes API placeholder for Phase 2.',
+    purpose: 'Active in Phase 2 for server-side Google Routes API requests.',
     exampleValue: 'your-google-maps-api-key',
   },
   {
@@ -41,7 +41,7 @@ const ENV_VARIABLES: EnvironmentVariableItem[] = [
     scope: 'backend',
     required: false,
     visibility: 'Server only',
-    purpose: 'Server-side WeatherAPI key. Never expose to frontend bundles.',
+    purpose: 'Server-side WeatherAPI key reserved for Phase 3+. Never expose to frontend bundles.',
     exampleValue: 'your-weatherapi-key',
   },
   {
@@ -49,37 +49,37 @@ const ENV_VARIABLES: EnvironmentVariableItem[] = [
     scope: 'frontend',
     required: true,
     visibility: 'Browser safe',
-    purpose: 'Base URL for Axios API requests (e.g. http://localhost:8000).',
+    purpose: 'Base URL for Axios API requests (e.g. http://localhost:8000 locally; empty in preview).',
     exampleValue: 'http://localhost:8000',
   },
   {
     name: 'VITE_GOOGLE_MAPS_API_KEY',
     scope: 'frontend',
-    required: false,
+    required: true,
     visibility: 'Browser safe',
-    purpose: 'HTTP-referrer-restricted key for @vis.gl/react-google-maps.',
+    purpose: 'HTTP-referrer-restricted key for @vis.gl/react-google-maps and Places API (New).',
     exampleValue: 'your-browser-restricted-google-maps-api-key',
   },
 ];
 
 const EXTERNAL_APIS = [
   {
-    name: 'Google Maps Platform',
-    usage: 'Interactive map rendering via @vis.gl/react-google-maps',
+    name: 'Maps JavaScript API',
+    usage: 'Interactive map rendering, markers, and route polylines via @vis.gl/react-google-maps',
     keyLocation: 'VITE_GOOGLE_MAPS_API_KEY (restricted by HTTP referrer)',
-    status: 'Configured in .env.example only',
+    status: 'Active in Phase 2',
   },
   {
-    name: 'Google Geocoding API',
-    usage: 'Address-to-coordinate resolution in later phase',
-    keyLocation: 'GOOGLE_MAPS_API_KEY (backend only)',
-    status: 'Configured in .env.example only',
+    name: 'Places API (New)',
+    usage: 'Optional origin and destination autocomplete suggestions with manual entry fallback',
+    keyLocation: 'VITE_GOOGLE_MAPS_API_KEY (restricted by HTTP referrer)',
+    status: 'Active in Phase 2',
   },
   {
     name: 'Google Routes API',
-    usage: 'Commercial truck route calculation in later phase',
+    usage: 'Computes up to 3 DRIVE-mode route alternatives via POST /api/routes/',
     keyLocation: 'GOOGLE_MAPS_API_KEY (backend only)',
-    status: 'Configured in .env.example only',
+    status: 'Active in Phase 2',
   },
   {
     name: 'WeatherAPI',
@@ -180,14 +180,14 @@ export function EnvironmentPage() {
         </div>
       </section>
 
-      {/* External APIs Configuration Only */}
+      {/* External APIs */}
       <section aria-labelledby="external-apis-heading" className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200">
           <h2 id="external-apis-heading" className="text-base font-semibold text-slate-900">
-            External APIs (configuration only)
+            External APIs
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            No outbound calls are made to these providers in Phase 1.
+            Google Maps Platform APIs are active in Phase 2. WeatherAPI remains deferred.
           </p>
         </div>
 

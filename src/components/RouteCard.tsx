@@ -1,0 +1,74 @@
+import { CheckCircle2 } from 'lucide-react';
+import { getRouteColor, type RouteOption } from '@/src/types/routes';
+
+interface RouteCardProps {
+  route: RouteOption;
+  index: number;
+  isSelected: boolean;
+  onSelect: (routeId: string) => void;
+}
+
+export function RouteCard({ route, index, isSelected, onSelect }: RouteCardProps) {
+  const color = getRouteColor(index);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(route.route_id)}
+      aria-pressed={isSelected}
+      className={`w-full text-left p-4 rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+        isSelected
+          ? 'bg-blue-50/40 border-blue-700'
+          : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="h-3 w-3 rounded-full shrink-0"
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
+          <span className="text-sm font-semibold text-slate-900 whitespace-nowrap">
+            Route {index + 1}
+          </span>
+        </div>
+
+        <span
+          className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+            isSelected ? 'text-blue-700' : 'text-slate-500'
+          }`}
+        >
+          {isSelected && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
+          <span>{isSelected ? 'Selected' : 'Select'}</span>
+        </span>
+      </div>
+
+      <p className="mt-1.5 text-xs text-slate-600 line-clamp-2">{route.summary}</p>
+
+      <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-4 text-xs">
+        <div>
+          <span className="text-slate-500 block">Distance</span>
+          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            {route.distance_text}
+          </span>
+        </div>
+
+        <div className="text-right">
+          <span className="text-slate-500 block">Duration</span>
+          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            {route.duration_text}
+          </span>
+        </div>
+      </div>
+
+      <p className="mt-2.5 text-[11px] text-slate-500">
+        {isSelected
+          ? 'Selected for further weather analysis'
+          : index === 0
+            ? 'Fastest route from Google Routes API'
+            : 'Alternative route from Google Routes API'}
+      </p>
+    </button>
+  );
+}

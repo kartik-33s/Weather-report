@@ -1,6 +1,15 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { Activity, FolderTree, Menu, RefreshCw, SlidersHorizontal, Truck, X } from 'lucide-react';
+import {
+  Activity,
+  FolderTree,
+  Map as MapIcon,
+  Menu,
+  RefreshCw,
+  SlidersHorizontal,
+  Truck,
+  X,
+} from 'lucide-react';
 
 interface LayoutProps {
   children: ReactNode;
@@ -9,6 +18,7 @@ interface LayoutProps {
 }
 
 const NAV_ITEMS = [
+  { to: '/routes', label: 'Route Planner', Icon: MapIcon, end: false },
   { to: '/', label: 'System Health', Icon: Activity, end: true },
   { to: '/architecture', label: 'Architecture', Icon: FolderTree, end: false },
   { to: '/environment', label: 'Environment', Icon: SlidersHorizontal, end: false },
@@ -16,6 +26,8 @@ const NAV_ITEMS = [
 
 function getPageTitle(pathname: string): string {
   switch (pathname) {
+    case '/routes':
+      return 'Route Planner';
     case '/architecture':
       return 'Architecture';
     case '/environment':
@@ -89,7 +101,7 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
         </nav>
 
         <div className="px-5 py-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-          <p className="font-medium text-slate-700">Phase 1 Foundation</p>
+          <p className="font-medium text-slate-700">Phase 2 Routes API</p>
           <p>React · Django 5.2 · SQLite</p>
         </div>
       </aside>
@@ -131,7 +143,13 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
           </button>
         </header>
 
-        <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-8 py-8">{children}</main>
+        <main
+          className={`flex-1 w-full mx-auto px-4 sm:px-8 py-8 ${
+            location.pathname === '/routes' ? 'max-w-7xl' : 'max-w-5xl'
+          }`}
+        >
+          {children}
+        </main>
       </div>
     </div>
   );

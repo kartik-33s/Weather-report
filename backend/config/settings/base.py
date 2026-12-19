@@ -54,6 +54,7 @@ THIRD_PARTY_APPS = [
 
 LOCAL_APPS = [
     "core.apps.CoreConfig",
+    "apps.routes.apps.RoutesConfig",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -135,7 +136,7 @@ REST_FRAMEWORK = {
     ],
 }
 
-# External API keys (configuration only in Phase 1 — never exposed to frontend)
+# External API keys (GOOGLE_MAPS_API_KEY used server-side by Routes API; WEATHERAPI_KEY reserved for later phase)
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
 WEATHERAPI_KEY = os.getenv("WEATHERAPI_KEY", "")
 
