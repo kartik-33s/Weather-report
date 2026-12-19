@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Clock, Compass, Flag, MapPin, Navigation, X } from 'lucide-react';
 import { RiskBreakdown } from '@/components/RiskBreakdown';
 import { InteractiveProductCard } from '@/components/ui/card-7';
@@ -92,6 +93,16 @@ export function CheckpointDetailsPanel({
   isForecastMode = false,
   onClose,
 }: CheckpointDetailsPanelProps) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const weather = weatherResult?.weather ?? null;
   const finalRisk = riskResult?.final_risk ?? null;
   const sceneUrl = getCheckpointScene(
@@ -159,133 +170,142 @@ export function CheckpointDetailsPanel({
   ];
 
   return (
-    <section
-      aria-label="Selected checkpoint details"
-      className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 sm:p-6 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Checkpoint #${checkpoint.sequence_number} details`}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="h-7 w-7 rounded-md bg-slate-100 text-slate-700 inline-flex items-center justify-center shrink-0">
-            {checkpoint.checkpoint_type === 'DESTINATION' ? (
-              <Flag className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Checkpoint #{checkpoint.sequence_number}
-              </h3>
-              <span
-                className={`inline-flex items-center px-2 py-0.5 text-[10px] font-semibold tracking-wide rounded ${TYPE_STYLES[checkpoint.checkpoint_type]}`}
-              >
-                {checkpoint.checkpoint_type}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 font-mono truncate">
-              Route {routeIndex + 1} · {checkpoint.checkpoint_id}
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close checkpoint details"
-          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-[270px_minmax(0,1fr)] gap-5 items-start">
-        <div className="flex justify-center md:justify-start">
-          <InteractiveProductCard
-            imageUrl={sceneUrl}
-            logoIcon={cardIcon}
-            title={`Checkpoint #${checkpoint.sequence_number}`}
-            description={descriptionParts.join(' · ')}
-            price={pillLabel}
-            pillTone={pillTone}
-            metaItems={cardMeta}
-            activeDotIndex={dotIndex}
-            totalDots={totalDots}
-            className="max-w-[270px]"
-          />
-        </div>
-
-        <div className="min-w-0 space-y-3">
-          <dl
-            className={`grid grid-cols-1 gap-3 pt-1 text-xs ${
-              forecastTimeViewed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-            }`}
-          >
-            <div className="space-y-0.5">
-              <dt className="text-slate-500 flex items-center gap-1">
-                <Compass className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Coordinates</span>
-              </dt>
-              <dd className="font-mono font-medium text-slate-900 tabular-nums">
-                {checkpoint.latitude.toFixed(5)}, {checkpoint.longitude.toFixed(5)}
-              </dd>
-            </div>
-
-            <div className="space-y-0.5">
-              <dt className="text-slate-500">Distance from origin</dt>
-              <dd className="font-mono font-medium text-slate-900 tabular-nums">
-                {checkpoint.distance_from_origin_miles.toFixed(2)} mi{' '}
-                <span className="text-slate-500 font-normal">
-                  ({checkpoint.distance_from_origin_km.toFixed(2)} km)
+      <section className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="h-8 w-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center shrink-0">
+              {checkpoint.checkpoint_type === 'DESTINATION' ? (
+                <Flag className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <MapPin className="h-4 w-4" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base font-semibold text-slate-900">
+                  Checkpoint #{checkpoint.sequence_number}
+                </h3>
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 text-[10px] font-semibold tracking-wide rounded ${TYPE_STYLES[checkpoint.checkpoint_type]}`}
+                >
+                  {checkpoint.checkpoint_type}
                 </span>
-              </dd>
+              </div>
+              <p className="text-xs text-slate-500 font-mono truncate">
+                Route {routeIndex + 1} · {checkpoint.checkpoint_id}
+              </p>
             </div>
+          </div>
 
-            <div className="space-y-0.5">
-              <dt className="text-slate-500 flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Estimated arrival</span>
-              </dt>
-              <dd
-                className={`font-medium tabular-nums ${
-                  checkpoint.estimated_arrival_time ? 'text-slate-900' : 'text-amber-700'
-                }`}
-              >
-                {formatArrivalDisplay(checkpoint.estimated_arrival_time)}
-              </dd>
-            </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close checkpoint details"
+            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
 
-            {forecastTimeViewed && (
+        <div className="grid grid-cols-1 md:grid-cols-[276px_minmax(0,1fr)] gap-5 items-start">
+          <div className="flex justify-center md:justify-start">
+            <InteractiveProductCard
+              imageUrl={sceneUrl}
+              logoIcon={cardIcon}
+              title={`Checkpoint #${checkpoint.sequence_number}`}
+              description={descriptionParts.join(' · ')}
+              price={pillLabel}
+              pillTone={pillTone}
+              metaItems={cardMeta}
+              activeDotIndex={dotIndex}
+              totalDots={totalDots}
+              className="max-w-[276px]"
+            />
+          </div>
+
+          <div className="min-w-0 space-y-3">
+            <dl
+              className={`grid grid-cols-1 gap-3 pt-1 text-xs ${
+                forecastTimeViewed ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+              }`}
+            >
               <div className="space-y-0.5">
                 <dt className="text-slate-500 flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                  <span>
-                    Forecast viewed{forecastOffsetHours !== null ? ` (+${forecastOffsetHours}h)` : ''}
-                  </span>
+                  <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Coordinates</span>
                 </dt>
-                <dd className="font-medium text-blue-900 tabular-nums">
-                  {formatArrivalDisplay(forecastTimeViewed)}
+                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                  {checkpoint.latitude.toFixed(5)}, {checkpoint.longitude.toFixed(5)}
                 </dd>
               </div>
-            )}
-          </dl>
 
-          <WeatherDetailsPanel
-            result={weatherResult}
-            isLoading={isLoadingWeather}
-            routeErrorStatus={routeWeatherErrorStatus}
-            routeErrorMessage={routeWeatherErrorMessage}
-            label={isForecastMode ? `Forecast weather (+${forecastOffsetHours ?? 0}h)` : 'Arrival-time weather'}
-          />
+              <div className="space-y-0.5">
+                <dt className="text-slate-500">Distance from origin</dt>
+                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                  {checkpoint.distance_from_origin_miles.toFixed(2)} mi{' '}
+                  <span className="text-slate-500 font-normal">
+                    ({checkpoint.distance_from_origin_km.toFixed(2)} km)
+                  </span>
+                </dd>
+              </div>
 
-          <RiskBreakdown
-            result={riskResult}
-            loadWeightLbs={loadWeightLbs}
-            isLoading={isLoadingRisk}
-            errorMessage={routeRiskErrorMessage}
-          />
+              <div className="space-y-0.5">
+                <dt className="text-slate-500 flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Estimated arrival</span>
+                </dt>
+                <dd
+                  className={`font-medium tabular-nums ${
+                    checkpoint.estimated_arrival_time ? 'text-slate-900' : 'text-amber-700'
+                  }`}
+                >
+                  {formatArrivalDisplay(checkpoint.estimated_arrival_time)}
+                </dd>
+              </div>
+
+              {forecastTimeViewed && (
+                <div className="space-y-0.5">
+                  <dt className="text-slate-500 flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                    <span>
+                      Forecast viewed{forecastOffsetHours !== null ? ` (+${forecastOffsetHours}h)` : ''}
+                    </span>
+                  </dt>
+                  <dd className="font-medium text-blue-900 tabular-nums">
+                    {formatArrivalDisplay(forecastTimeViewed)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+
+            <WeatherDetailsPanel
+              result={weatherResult}
+              isLoading={isLoadingWeather}
+              routeErrorStatus={routeWeatherErrorStatus}
+              routeErrorMessage={routeWeatherErrorMessage}
+              label={isForecastMode ? `Forecast weather (+${forecastOffsetHours ?? 0}h)` : 'Arrival-time weather'}
+            />
+
+            <RiskBreakdown
+              result={riskResult}
+              loadWeightLbs={loadWeightLbs}
+              isLoading={isLoadingRisk}
+              errorMessage={routeRiskErrorMessage}
+            />
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
