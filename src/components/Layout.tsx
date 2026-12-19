@@ -1,15 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
-  Activity,
-  FolderTree,
   Map as MapIcon,
   Menu,
   RefreshCw,
-  SlidersHorizontal,
   Truck,
   X,
 } from 'lucide-react';
+import DoodleCrewFooter, {
+  type CrewMember,
+  type DoodleKind,
+  type FooterAction,
+  type FooterColumn,
+} from '@/src/components/ui/doodle-crew-footer';
 
 interface LayoutProps {
   children: ReactNode;
@@ -19,9 +22,61 @@ interface LayoutProps {
 
 const NAV_ITEMS = [
   { to: '/routes', label: 'Route Planner', Icon: MapIcon, end: false },
-  { to: '/', label: 'System Health', Icon: Activity, end: true },
-  { to: '/architecture', label: 'Architecture', Icon: FolderTree, end: false },
-  { to: '/environment', label: 'Environment', Icon: SlidersHorizontal, end: false },
+];
+
+const FOOTER_COLUMNS: FooterColumn[] = [
+  {
+    title: 'Planning',
+    links: [
+      { label: 'Route Planner', href: '/routes' },
+      { label: 'Checkpoints', href: '/routes' },
+      { label: 'Forecast Timeline', href: '/routes' },
+    ],
+  },
+  {
+    title: 'Analysis',
+    links: [
+      { label: 'Weather Risk', href: '/routes' },
+      { label: 'Load-Weight Rules', href: '/routes' },
+      { label: 'Recommendations', href: '/routes' },
+    ],
+  },
+  {
+    title: 'Data Sources',
+    links: [
+      { label: 'Google Maps', href: 'https://maps.google.com' },
+      { label: 'Routes API', href: 'https://developers.google.com/maps/documentation/routes' },
+      { label: 'WeatherAPI', href: 'https://www.weatherapi.com' },
+    ],
+  },
+  {
+    title: 'Resources',
+    links: [
+      { label: 'Maps Terms', href: 'https://cloud.google.com/maps-platform/terms' },
+      { label: 'Privacy', href: 'https://policies.google.com/privacy' },
+    ],
+  },
+];
+
+const FOOTER_CREW: CrewMember[] = [
+  { kind: 'yeti', letter: 0, seat: 'front', offset: -0.32, name: 'Bruno', says: 'Watch those crosswinds!' },
+  { kind: 'bird', letter: 1, seat: 'top', offset: 0.02, name: 'Pip', says: 'Checking forecasts ahead.' },
+  { kind: 'mushroom', letter: 2, seat: 'front', offset: 0.12, scale: 0.95, name: 'Morel', says: 'Road looks clear here.' },
+  { kind: 'kid', letter: 3, seat: 'top', offset: -0.05, name: 'Juno', says: 'Great view of the corridor.' },
+  { kind: 'ghost', letter: 5, seat: 'behind', offset: 0, name: 'Boo', says: 'Fog ahead — slow down.' },
+  { kind: 'cat', letter: 6, seat: 'front', offset: 0.42, flip: true, name: 'Patch', says: 'Safe haul, driver.' },
+];
+
+const FOOTER_DOODLES: DoodleKind[] = ['sparkle', 'star', 'bolt', 'plane', 'spiral'];
+
+const FOOTER_ACTIONS: FooterAction[] = [
+  { label: 'Plan a route', href: '/routes', icon: 'bolt', variant: 'solid' },
+  {
+    label: 'Back to top',
+    icon: 'sparkle',
+    variant: 'outline',
+    onClick: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+  },
 ];
 
 function getPageTitle(pathname: string): string {
@@ -150,6 +205,28 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
         >
           {children}
         </main>
+
+        <div className="w-full border-t border-slate-200">
+          <DoodleCrewFooter
+            wordmark="ROUTING"
+            brand="Truck Routing"
+            blurb="Weather-aware route planning for commercial corridors with checkpoint forecasts, load-weight wind risk scoring, and timeline visualization."
+            tagline="Clearer roads, smarter departures, safer hauls."
+            columns={FOOTER_COLUMNS}
+            actions={FOOTER_ACTIONS}
+            copyright="© 2026 Weather-Aware Truck Routing."
+            legal={[
+              { label: 'Maps Terms', href: 'https://cloud.google.com/maps-platform/terms' },
+              { label: 'Privacy', href: 'https://policies.google.com/privacy' },
+            ]}
+            socials={[]}
+            crew={FOOTER_CREW}
+            doodles={FOOTER_DOODLES}
+            preset="paper"
+            palette={{ background: '#f8fafc', ink: '#0f172a', accent: '#1d4ed8' }}
+            height="560px"
+          />
+        </div>
       </div>
     </div>
   );

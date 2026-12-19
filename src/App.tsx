@@ -51,8 +51,9 @@ function AppRoutes() {
       <Layout isRefreshing={isRefreshing} onRefresh={() => void refresh()}>
         <Routes>
           <Route path="/routes" element={<RoutePlannerPage />} />
+          <Route path="/" element={<Navigate to="/routes" replace />} />
           <Route
-            path="/"
+            path="/health"
             element={
               <HealthDashboardPage
                 result={result}
@@ -68,7 +69,7 @@ function AppRoutes() {
           />
           <Route path="/architecture" element={<ArchitecturePage />} />
           <Route path="/environment" element={<EnvironmentPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/routes" replace />} />
         </Routes>
       </Layout>
     </div>

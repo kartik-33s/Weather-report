@@ -920,6 +920,69 @@ export function RoutePlannerPage() {
         />
       )}
 
+      {/* Suggested Route Morph Cards — full-width responsive 3-column grid */}
+      {routes.length > 0 && (
+        <section aria-label="Suggested routes" className="space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="font-semibold text-slate-800 text-sm">Suggested Routes</span>
+              <span>·</span>
+              <span>
+                {routes.length} {routes.length === 1 ? 'route' : 'routes'} · every {intervalMiles} mi
+              </span>
+            </div>
+            {isGeneratingCheckpoints ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-blue-700 font-medium">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>Updating checkpoints…</span>
+              </span>
+            ) : (
+              <span className="text-xs text-slate-500">Hover to inspect · Click to highlight on map</span>
+            )}
+          </div>
+
+          {weatherBannerError && (
+            <div
+              role="status"
+              className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900"
+            >
+              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">{weatherBannerError}</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 items-start">
+            {routes.map((route, index) => {
+              const routeEval = recommendationByRoute.get(route.route_id);
+              return (
+                <RouteCard
+                  key={route.route_id}
+                  route={route}
+                  index={index}
+                  isSelected={route.route_id === selectedRouteId}
+                  checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
+                  isGeneratingCheckpoints={isGeneratingCheckpoints}
+                  weatherSummary={weatherSummaryByRoute[route.route_id] ?? null}
+                  isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
+                  weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
+                  weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
+                  riskSummary={riskSummaryByRoute[route.route_id] ?? null}
+                  isLoadingRisk={isLoadingRisk && Boolean(checkpointsByRoute[route.route_id])}
+                  riskErrorMessage={riskErrorByRoute[route.route_id] ?? null}
+                  isRecommended={route.route_id === verifiedRecommendedRouteId}
+                  isInformationalAlternative={
+                    recommendation?.recommendation_status === 'no_safe_route' &&
+                    route.route_id === recommendation.informational_alternative_route_id
+                  }
+                  eligibility={routeEval?.eligibility ?? null}
+                  onSelect={handleSelectRoute}
+                />
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
         {/* Left Rail: Route Form + Checkpoint Controls + Route Comparison Cards */}
         <div className="space-y-5">
@@ -1172,80 +1235,26 @@ export function RoutePlannerPage() {
             </div>
           )}
 
-          {/* Routes list / Empty state */}
+          {/* ETA approximation / missing departure notice or Empty state */}
           {routes.length > 0 ? (
-            <section aria-label="Available routes" className="space-y-3">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>
-                  {routes.length} {routes.length === 1 ? 'route' : 'routes'} · every {intervalMiles} mi
-                </span>
-                {isGeneratingCheckpoints ? (
-                  <span className="inline-flex items-center gap-1.5 text-blue-700 font-medium">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    <span>Updating checkpoints…</span>
-                  </span>
-                ) : (
-                  <span>Click a card to highlight</span>
-                )}
-              </div>
-              {/* Non-blocking weather configuration / rate-limit notice */}
-              {weatherBannerError && (
-                <div
-                  role="status"
-                  className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900"
-                >
-                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                  <p className="leading-relaxed">{weatherBannerError}</p>
-                </div>
-              )}
-
-              {routes.map((route, index) => {
-                const routeEval = recommendationByRoute.get(route.route_id);
-                return (
-                  <RouteCard
-                    key={route.route_id}
-                    route={route}
-                    index={index}
-                    isSelected={route.route_id === selectedRouteId}
-                    checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
-                    isGeneratingCheckpoints={isGeneratingCheckpoints}
-                    weatherSummary={weatherSummaryByRoute[route.route_id] ?? null}
-                    isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
-                    weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
-                    weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
-                    riskSummary={riskSummaryByRoute[route.route_id] ?? null}
-                    isLoadingRisk={isLoadingRisk && Boolean(checkpointsByRoute[route.route_id])}
-                    riskErrorMessage={riskErrorByRoute[route.route_id] ?? null}
-                    isRecommended={route.route_id === verifiedRecommendedRouteId}
-                    isInformationalAlternative={
-                      recommendation?.recommendation_status === 'no_safe_route' &&
-                      route.route_id === recommendation.informational_alternative_route_id
-                    }
-                    eligibility={routeEval?.eligibility ?? null}
-                    onSelect={handleSelectRoute}
-                  />
-                );
-              })}
-
-              {/* ETA approximation or missing departure notice */}
-              {etaNotice && !isGeneratingCheckpoints && (
-                <div
-                  className={`rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs border ${
-                    departureState.status === 'valid'
-                      ? 'bg-slate-50 border-slate-200 text-slate-600'
-                      : 'bg-amber-50 border-amber-200 text-amber-900'
+            etaNotice &&
+            !isGeneratingCheckpoints && (
+              <div
+                className={`rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs border ${
+                  departureState.status === 'valid'
+                    ? 'bg-slate-50 border-slate-200 text-slate-600'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <Info
+                  className={`h-4 w-4 shrink-0 mt-0.5 ${
+                    departureState.status === 'valid' ? 'text-slate-500' : 'text-amber-700'
                   }`}
-                >
-                  <Info
-                    className={`h-4 w-4 shrink-0 mt-0.5 ${
-                      departureState.status === 'valid' ? 'text-slate-500' : 'text-amber-700'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <p className="leading-relaxed">{etaNotice}</p>
-                </div>
-              )}
-            </section>
+                  aria-hidden="true"
+                />
+                <p className="leading-relaxed">{etaNotice}</p>
+              </div>
+            )
           ) : (
             hasSearched &&
             !isLoading &&
