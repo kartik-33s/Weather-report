@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 3: Route Checkpoint Generation
+# Weather-Aware Truck Routing — Phase 4: Weather Integration
 
-A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), and **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API).
+A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API), and **WeatherAPI.com** (`forecast.json`).
 
-Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with optional proportional ETA estimation. Weather forecasts, risk scoring, load-based rules, recommendation engines, and heatmaps remain deferred to later phases.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Risk classification, load-based rules, recommendations, and heatmaps remain deferred to later phases.
 
 ---
 
@@ -44,11 +44,22 @@ weather-truck-routing/
 │   │   │   ├── tests.py
 │   │   │   ├── urls.py
 │   │   │   └── views.py
-│   │   └── checkpoints/
+│   │   ├── checkpoints/
+│   │   │   ├── services/
+│   │   │   │   └── checkpoint_generator.py   # Polyline decoder, Haversine, interpolation, ETAs
+│   │   │   ├── tests/
+│   │   │   │   └── test_checkpoints.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py
+│   │   │   ├── serializers.py
+│   │   │   ├── urls.py
+│   │   │   └── views.py
+│   │   └── weather/
 │   │       ├── services/
-│   │       │   └── checkpoint_generator.py   # Polyline decoder, Haversine, interpolation, ETAs
+│   │       │   ├── weatherapi_client.py      # WeatherAPI.com v1 forecast.json client
+│   │       │   └── weather_service.py        # Epoch matching, caching, normalization, summaries
 │   │       ├── tests/
-│   │       │   └── test_checkpoints.py
+│   │       │   └── test_weather.py
 │   │       ├── apps.py
 │   │       ├── models.py
 │   │       ├── serializers.py
@@ -340,6 +351,90 @@ Decodes each route's Google encoded polyline, calculates cumulative geographical
 
 If `departure_datetime` is omitted or empty, all `estimated_arrival_time` fields are returned as `null` with `departure_time_provided: false`.
 
+### `POST /api/weather/route/`
+
+Retrieves arrival-time hourly forecasts from **WeatherAPI.com** (`GET https://api.weatherapi.com/v1/forecast.json`) server-side for every checkpoint on a route. Matches forecast hours by UTC epoch while preserving the checkpoint's original timezone offset (`+05:30`, `-04:00`, `+00:00`, etc.). Never silently substitutes current weather for out-of-range arrival times.
+
+**WeatherAPI Setup:** Create a free account at `https://www.weatherapi.com/`, generate an API key, and set it in `backend/.env` (never in `frontend/.env` or Git):
+
+```env
+WEATHERAPI_KEY=your-weatherapi-key
+WEATHERAPI_CACHE_TTL_SECONDS=1800
+WEATHERAPI_MAX_FORECAST_DAYS=14
+```
+
+**Request body**
+
+```json
+{
+  "route_id": "route_1",
+  "checkpoints": [
+    {
+      "checkpoint_id": "route_1_cp_001",
+      "latitude": 32.1109,
+      "longitude": 76.5363,
+      "distance_from_start_miles": 0,
+      "estimated_arrival_time": "2026-12-20T08:00:00+05:30"
+    }
+  ]
+}
+```
+
+**Success response — `HTTP 200 OK`**
+
+```json
+{
+  "success": true,
+  "route_id": "route_1",
+  "weather_summary": {
+    "total_checkpoints": 1,
+    "available": 1,
+    "unavailable": 0,
+    "max_wind_mph": 12.0,
+    "max_wind_kph": 19.3,
+    "max_precip_mm": 0.0,
+    "max_snow_cm": 0.0,
+    "overview": "Mostly partly cloudy across 1 of 1 checkpoints."
+  },
+  "checkpoints": [
+    {
+      "checkpoint_id": "route_1_cp_001",
+      "latitude": 32.1109,
+      "longitude": 76.5363,
+      "distance_from_start_miles": 0,
+      "estimated_arrival_time": "2026-12-20T08:00:00+05:30",
+      "weather_status": "available",
+      "weather": {
+        "temperature_c": 18.5,
+        "feelslike_c": 17.8,
+        "wind_mph": 12.0,
+        "wind_kph": 19.3,
+        "wind_degree": 270,
+        "wind_dir": "W",
+        "precip_mm": 0.0,
+        "precip_in": 0.0,
+        "snow_cm": 0.0,
+        "chance_of_rain": 10,
+        "chance_of_snow": 0,
+        "humidity": 60,
+        "cloud": 40,
+        "vis_km": 10.0,
+        "gust_mph": 16.5,
+        "condition_text": "Partly cloudy",
+        "condition_icon": "https://cdn.weatherapi.com/weather/64x64/day/116.png",
+        "is_day": true,
+        "weather_time": "2026-12-20T08:00:00+05:30"
+      },
+      "message": null
+    }
+  ]
+}
+```
+
+**Checkpoint `weather_status` values:** `available`, `forecast_unavailable`, `arrival_time_missing`, `api_error`, `configuration_error`.
+
+**Caching Strategy:** Uses Django's built-in `LocMemCache` (no Redis required) keyed by rounded coordinate grid cell (`~1.1 km` precision) and required forecast `days`, plus per-request deduplication so checkpoints in the same grid cell share one upstream API call.
+
 ---
 
 ## Troubleshooting
@@ -352,13 +447,16 @@ If `departure_datetime` is omitted or empty, all `estimated_arrival_time` fields
 | Browser shows CORS error | Frontend running on an unlisted origin | Add the frontend URL to `CORS_ALLOWED_ORIGINS` in `backend\.env` and restart Django. |
 | `POST /api/routes/` returns `503` | Missing `GOOGLE_MAPS_API_KEY` on server | Set `GOOGLE_MAPS_API_KEY` in `backend/.env` and restart Django. |
 | `POST /api/routes/` returns `403` | Routes API disabled or key restricted | Enable **Routes API** in Google Cloud Console and check API key restrictions/billing. |
+| `POST /api/weather/route/` returns `503` | Missing `WEATHERAPI_KEY` on server | Set `WEATHERAPI_KEY` in `backend/.env` and restart Django. |
+| Checkpoints show `forecast_unavailable` | Arrival time outside forecast horizon or plan limit | WeatherAPI free tier supports ~3 days hourly (`forecast.json` max 14 days on paid plans); past dates and 14–300 day `future.json` (Pro+) are not substituted with current weather. |
 | Autocomplete dropdown stays empty | `Places API (New)` disabled on browser key | Enable **Places API (New)** on `VITE_GOOGLE_MAPS_API_KEY` or type locations manually. |
 
 ---
 
-## Phase 3 Scope & Known Limitations
+## Phase 4 Scope & Known Limitations
 
-- **Active in Phase 3:** Polyline decoding, Haversine cumulative distance checkpoint generation (`10` / `25` / `50` miles), `START` / `INTERMEDIATE` / `DESTINATION` markers, selected-route checkpoint highlighting, checkpoint details panel, and optional proportional ETA estimation.
-- **ETA Approximation:** Checkpoint arrival times use linear proportional travel-time interpolation (`total_duration * (checkpoint_distance / total_distance)`) and may differ from actual arrival times due to traffic, stops, grades, and road conditions.
+- **Active in Phase 4:** Server-side WeatherAPI.com `forecast.json` integration, UTC-epoch arrival-time matching with timezone preservation, `LocMemCache` coordinate caching, nullable normalized weather fields, checkpoint weather details panel, and non-risk route weather summaries.
+- **Forecast Horizon Limitation:** `forecast.json` covers up to 14 days (typically 3 days on WeatherAPI free plans). Arrival times in the past or beyond the provider's returned forecast range explicitly return `forecast_unavailable` rather than substituting current weather. Long-range `future.json` (14–300 days, 3-hourly, Pro+ plan) and `history.json` are not queried in Phase 4.
+- **ETA Approximation:** Checkpoint arrival times use linear proportional travel-time interpolation and may differ from actual arrival times due to traffic, stops, grades, and road conditions.
 - **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**.
-- **Deferred to Phase 4+:** WeatherAPI calls, weather forecasts, risk scoring, load-based rules, recommendation algorithms, and weather heatmaps.
+- **Deferred to Phase 5+:** Risk classification (wind/rain/snow), load-weight rules, severe/no-travel decisions, route ranking/recommendations, and weather heatmaps.

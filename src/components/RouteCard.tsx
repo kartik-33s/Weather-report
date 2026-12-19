@@ -1,5 +1,7 @@
 import { CheckCircle2 } from 'lucide-react';
+import { CheckpointWeatherCard } from '@/src/components/CheckpointWeatherCard';
 import { getRouteColor, type RouteOption } from '@/src/types/routes';
+import type { RouteWeatherSummary, WeatherAvailabilityStatus } from '@/src/types/weather';
 
 interface RouteCardProps {
   route: RouteOption;
@@ -7,6 +9,10 @@ interface RouteCardProps {
   isSelected: boolean;
   checkpointCount?: number;
   isGeneratingCheckpoints?: boolean;
+  weatherSummary?: RouteWeatherSummary | null;
+  isLoadingWeather?: boolean;
+  weatherErrorStatus?: WeatherAvailabilityStatus | null;
+  weatherErrorMessage?: string | null;
   onSelect: (routeId: string) => void;
 }
 
@@ -16,6 +22,10 @@ export function RouteCard({
   isSelected,
   checkpointCount,
   isGeneratingCheckpoints = false,
+  weatherSummary = null,
+  isLoadingWeather = false,
+  weatherErrorStatus = null,
+  weatherErrorMessage = null,
   onSelect,
 }: RouteCardProps) {
   const color = getRouteColor(index);
@@ -77,6 +87,16 @@ export function RouteCard({
           </span>
         </div>
       </div>
+
+      {(isLoadingWeather || weatherSummary || weatherErrorStatus) && (
+        <CheckpointWeatherCard
+          routeIndex={index}
+          summary={weatherSummary}
+          isLoading={isLoadingWeather}
+          errorStatus={weatherErrorStatus}
+          errorMessage={weatherErrorMessage}
+        />
+      )}
 
       <p className="mt-2.5 text-[11px] text-slate-500">
         {isSelected

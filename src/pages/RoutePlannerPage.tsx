@@ -7,6 +7,7 @@ import { RouteCard } from '@/src/components/RouteCard';
 import { RouteMap } from '@/src/components/RouteMap';
 import { generateCheckpoints } from '@/src/services/checkpointsService';
 import { fetchRouteAlternatives } from '@/src/services/routesService';
+import { fetchRouteWeather } from '@/src/services/weatherService';
 import {
   CHECKPOINT_INTERVAL_OPTIONS,
   DEFAULT_CHECKPOINT_INTERVAL_MILES,
@@ -15,6 +16,11 @@ import {
   type RouteCheckpoints,
 } from '@/src/types/checkpoints';
 import { getRouteColor, type RouteOption } from '@/src/types/routes';
+import type {
+  CheckpointWeatherResult,
+  RouteWeatherSummary,
+  WeatherAvailabilityStatus,
+} from '@/src/types/weather';
 
 const DEFAULT_DRIVE_NOTICE =
   'Routes use Google Routes API standard DRIVE mode and are not validated for commercial truck height, width, weight, axle, or restricted-road limits.';
@@ -62,7 +68,96 @@ export function RoutePlannerPage() {
   const [selectedCheckpoint, setSelectedCheckpoint] = useState<CheckpointItem | null>(null);
   const requestCounterRef = useRef(0);
 
+  // Phase 4 weather state (never blocks routing or checkpoint inspection)
+  const [weatherSummaryByRoute, setWeatherSummaryByRoute] = useState<Record<string, RouteWeatherSummary>>({});
+  const [weatherByCheckpoint, setWeatherByCheckpoint] = useState<Record<string, CheckpointWeatherResult>>({});
+  const [weatherErrorByRoute, setWeatherErrorByRoute] = useState<
+    Record<string, { status: WeatherAvailabilityStatus; message: string }>
+  >({});
+  const [isLoadingWeather, setIsLoadingWeather] = useState(false);
+  const [weatherBannerError, setWeatherBannerError] = useState<string | null>(null);
+  const weatherCounterRef = useRef(0);
+
   const hasValidMapsKey = MAPS_JS_API_KEY.length > 0 && !MAPS_JS_API_KEY.startsWith('MY_');
+
+  const runWeatherFetch = useCallback(async (routeCheckpointResults: RouteCheckpoints[]) => {
+    const fetchId = ++weatherCounterRef.current;
+    if (routeCheckpointResults.length === 0) {
+      setWeatherSummaryByRoute({});
+      setWeatherByCheckpoint({});
+      setWeatherErrorByRoute({});
+      setWeatherBannerError(null);
+      setIsLoadingWeather(false);
+      return;
+    }
+
+    setIsLoadingWeather(true);
+    setWeatherSummaryByRoute({});
+    setWeatherByCheckpoint({});
+    setWeatherErrorByRoute({});
+    setWeatherBannerError(null);
+
+    const nextSummaries: Record<string, RouteWeatherSummary> = {};
+    const nextByCp: Record<string, CheckpointWeatherResult> = {};
+    const nextErrors: Record<string, { status: WeatherAvailabilityStatus; message: string }> = {};
+    let globalConfigError: string | null = null;
+
+    // Sequential per-route requests avoid uncontrolled parallel bursts against WeatherAPI.
+    for (const routeResult of routeCheckpointResults) {
+      if (fetchId !== weatherCounterRef.current) {
+        return;
+      }
+
+      const weatherResp = await fetchRouteWeather({
+        route_id: routeResult.route_id,
+        checkpoints: routeResult.checkpoints.map((cp) => ({
+          checkpoint_id: cp.checkpoint_id,
+          latitude: cp.latitude,
+          longitude: cp.longitude,
+          distance_from_start_miles: cp.distance_from_origin_miles,
+          estimated_arrival_time: cp.estimated_arrival_time,
+        })),
+      });
+
+      if (fetchId !== weatherCounterRef.current) {
+        return;
+      }
+
+      if (!weatherResp.success) {
+        const status: WeatherAvailabilityStatus = weatherResp.errorStatus ?? 'api_error';
+        const message = weatherResp.errorMessage ?? 'Unable to retrieve route weather.';
+        nextErrors[routeResult.route_id] = { status, message };
+        if (status === 'configuration_error' || weatherResp.httpStatus === 429) {
+          globalConfigError = message;
+          // Stop hitting upstream on missing/invalid key or quota exhaustion.
+          for (const remaining of routeCheckpointResults) {
+            if (!nextErrors[remaining.route_id] && !nextSummaries[remaining.route_id]) {
+              nextErrors[remaining.route_id] = { status, message };
+            }
+          }
+          break;
+        }
+        continue;
+      }
+
+      if (weatherResp.summary) {
+        nextSummaries[routeResult.route_id] = weatherResp.summary;
+      }
+      for (const cpWeather of weatherResp.checkpoints) {
+        nextByCp[cpWeather.checkpoint_id] = cpWeather;
+      }
+    }
+
+    if (fetchId !== weatherCounterRef.current) {
+      return;
+    }
+
+    setWeatherSummaryByRoute(nextSummaries);
+    setWeatherByCheckpoint(nextByCp);
+    setWeatherErrorByRoute(nextErrors);
+    setWeatherBannerError(globalConfigError);
+    setIsLoadingWeather(false);
+  }, []);
 
   const runCheckpointGeneration = useCallback(
     async (
@@ -114,6 +209,11 @@ export function RoutePlannerPage() {
       if (!result.success) {
         setCheckpointsByRoute({});
         setSelectedCheckpoint(null);
+        setWeatherSummaryByRoute({});
+        setWeatherByCheckpoint({});
+        setWeatherErrorByRoute({});
+        setWeatherBannerError(null);
+        setIsLoadingWeather(false);
         setCheckpointError(result.errorMessage ?? 'Unable to generate route checkpoints.');
         return;
       }
@@ -125,8 +225,11 @@ export function RoutePlannerPage() {
       setCheckpointsByRoute(nextMap);
       setEtaNotice(result.etaNotice);
       setSelectedCheckpoint(null);
+
+      // Fetch weather asynchronously without blocking routes/checkpoints display.
+      void runWeatherFetch(result.routes);
     },
-    [],
+    [runWeatherFetch],
   );
 
   // Regenerate checkpoints when interval or departure time changes while routes are displayed.
@@ -190,6 +293,11 @@ export function RoutePlannerPage() {
       setSelectedRouteId(null);
       setCheckpointsByRoute({});
       setSelectedCheckpoint(null);
+      setWeatherSummaryByRoute({});
+      setWeatherByCheckpoint({});
+      setWeatherErrorByRoute({});
+      setWeatherBannerError(null);
+      setIsLoadingWeather(false);
       setEtaNotice(null);
       setErrorMessage(result.errorMessage ?? 'Unable to compute routes.');
       return;
@@ -380,6 +488,17 @@ export function RoutePlannerPage() {
                   <span>Click a card to highlight</span>
                 )}
               </div>
+              {/* Non-blocking weather configuration / rate-limit notice */}
+              {weatherBannerError && (
+                <div
+                  role="status"
+                  className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900"
+                >
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="leading-relaxed">{weatherBannerError}</p>
+                </div>
+              )}
+
               {routes.map((route, index) => (
                 <RouteCard
                   key={route.route_id}
@@ -388,6 +507,10 @@ export function RoutePlannerPage() {
                   isSelected={route.route_id === selectedRouteId}
                   checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
                   isGeneratingCheckpoints={isGeneratingCheckpoints}
+                  weatherSummary={weatherSummaryByRoute[route.route_id] ?? null}
+                  isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
+                  weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
+                  weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
                   onSelect={handleSelectRoute}
                 />
               ))}
@@ -457,6 +580,14 @@ export function RoutePlannerPage() {
             <CheckpointDetailsPanel
               checkpoint={selectedCheckpoint}
               routeIndex={selectedRouteIndex}
+              weatherResult={weatherByCheckpoint[selectedCheckpoint.checkpoint_id] ?? null}
+              isLoadingWeather={isLoadingWeather}
+              routeWeatherErrorStatus={
+                selectedRouteId ? weatherErrorByRoute[selectedRouteId]?.status ?? null : null
+              }
+              routeWeatherErrorMessage={
+                selectedRouteId ? weatherErrorByRoute[selectedRouteId]?.message ?? null : null
+              }
               onClose={() => setSelectedCheckpoint(null)}
             />
           )}

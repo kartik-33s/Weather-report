@@ -39,9 +39,9 @@ const ENV_VARIABLES: EnvironmentVariableItem[] = [
   {
     name: 'WEATHERAPI_KEY',
     scope: 'backend',
-    required: false,
+    required: true,
     visibility: 'Server only',
-    purpose: 'Server-side WeatherAPI key reserved for Phase 3+. Never expose to frontend bundles.',
+    purpose: 'Active in Phase 4 for server-side WeatherAPI.com forecast.json requests. Never expose to frontend bundles.',
     exampleValue: 'your-weatherapi-key',
   },
   {
@@ -83,9 +83,9 @@ const EXTERNAL_APIS = [
   },
   {
     name: 'WeatherAPI',
-    usage: 'Forecast retrieval along route checkpoints in later phase',
+    usage: 'Arrival-time forecast retrieval along route checkpoints via POST /api/weather/route/',
     keyLocation: 'WEATHERAPI_KEY (backend only)',
-    status: 'Configured in .env.example only',
+    status: 'Active in Phase 4',
   },
 ];
 
@@ -187,7 +187,7 @@ export function EnvironmentPage() {
             External APIs
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Google Maps Platform APIs are active in Phase 2. WeatherAPI remains deferred.
+            Google Maps Platform APIs and WeatherAPI are active server-side/browser-restricted as configured.
           </p>
         </div>
 

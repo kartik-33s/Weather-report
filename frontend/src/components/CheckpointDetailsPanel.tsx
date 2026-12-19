@@ -1,9 +1,15 @@
 import { Clock, Compass, Flag, MapPin, X } from 'lucide-react';
+import { WeatherDetailsPanel } from '@/components/WeatherDetailsPanel';
 import type { CheckpointItem } from '@/types/checkpoints';
+import type { CheckpointWeatherResult, WeatherAvailabilityStatus } from '@/types/weather';
 
 interface CheckpointDetailsPanelProps {
   checkpoint: CheckpointItem;
   routeIndex: number;
+  weatherResult?: CheckpointWeatherResult | null;
+  isLoadingWeather?: boolean;
+  routeWeatherErrorStatus?: WeatherAvailabilityStatus | null;
+  routeWeatherErrorMessage?: string | null;
   onClose: () => void;
 }
 
@@ -30,6 +36,10 @@ const TYPE_STYLES: Record<CheckpointItem['checkpoint_type'], string> = {
 export function CheckpointDetailsPanel({
   checkpoint,
   routeIndex,
+  weatherResult = null,
+  isLoadingWeather = false,
+  routeWeatherErrorStatus = null,
+  routeWeatherErrorMessage = null,
   onClose,
 }: CheckpointDetailsPanelProps) {
   return (
@@ -108,6 +118,13 @@ export function CheckpointDetailsPanel({
           </dd>
         </div>
       </dl>
+
+      <WeatherDetailsPanel
+        result={weatherResult}
+        isLoading={isLoadingWeather}
+        routeErrorStatus={routeWeatherErrorStatus}
+        routeErrorMessage={routeWeatherErrorMessage}
+      />
     </section>
   );
 }
