@@ -1,0 +1,6 @@
+{
+  "name": "Weather-Aware Truck Routing",
+  "description": "Phase 1 full-stack foundation dashboard monitoring backend API and PostgreSQL database connectivity for Weather-Aware Truck Routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
