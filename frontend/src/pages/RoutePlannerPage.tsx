@@ -1330,6 +1330,7 @@ export function RoutePlannerPage() {
               <CheckpointDetailsPanel
                 checkpoint={selectedCheckpoint}
                 routeIndex={selectedRouteIndex}
+                checkpointCount={selectedRouteCheckpoints.length}
                 weatherResult={activeWeatherResult}
                 isLoadingWeather={isForecastMode ? isLoadingForecast : isLoadingWeather}
                 routeWeatherErrorStatus={

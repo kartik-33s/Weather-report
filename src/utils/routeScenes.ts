@@ -68,3 +68,35 @@ export function getRouteScenes(
     ...DEFAULT_ROUTE_SCENES.filter((scene) => scene.src !== primary.src),
   ];
 }
+
+/**
+ * Picks a freight-corridor image that matches a single checkpoint's weather and risk state.
+ */
+export function getCheckpointScene(
+  conditionText: string | null | undefined,
+  windMph: number | null | undefined,
+  precipMm: number | null | undefined,
+  snowCm: number | null | undefined,
+  finalRisk: string | null | undefined,
+): string {
+  const text = (conditionText ?? '').toLowerCase();
+  if (
+    (precipMm ?? 0) >= 1 ||
+    (snowCm ?? 0) > 0 ||
+    finalRisk === 'severe' ||
+    finalRisk === 'no_travel' ||
+    /rain|storm|thunder|shower|drizzle|snow|sleet|blizzard/.test(text)
+  ) {
+    return rainHighwayImg;
+  }
+  if ((windMph ?? 0) >= 22 || finalRisk === 'high' || /wind|gale|gust/.test(text)) {
+    return windyPlainsImg;
+  }
+  if (
+    finalRisk === 'moderate' ||
+    /cloud|overcast|fog|mist|haze/.test(text)
+  ) {
+    return overcastCorridorImg;
+  }
+  return clearHighwayImg;
+}
