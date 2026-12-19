@@ -15,7 +15,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from django.conf import settings
 from django.core.cache import cache
 
-from apps.weather.services.weatherapi_client import WeatherApiClientError, fetch_forecast
+from apps.weather.services.weatherapi_client import (
+    WeatherApiClientError,
+    ensure_api_key,
+    fetch_forecast,
+)
 
 DEFAULT_CACHE_TTL_SECONDS = 1800
 DEFAULT_MAX_FORECAST_DAYS = 14
@@ -272,6 +276,10 @@ def get_route_weather(
     errors propagate so the API returns an appropriate HTTP status code; single
     checkpoint forecast/network failures remain isolated to that checkpoint.
     """
+    # Validate WEATHERAPI_KEY upfront so warm caches or unfetchable checkpoints
+    # never bypass missing-key configuration errors (always returns 503).
+    ensure_api_key()
+
     current_utc = now_utc.astimezone(timezone.utc) if now_utc else datetime.now(timezone.utc)
     max_forecast_days = max(
         1,
