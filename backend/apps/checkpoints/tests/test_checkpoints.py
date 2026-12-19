@@ -325,3 +325,115 @@ class CheckpointApiViewTests(SimpleTestCase):
             self.assertEqual(item["checkpoints"][0]["checkpoint_type"], "START")
             self.assertEqual(item["checkpoints"][-1]["checkpoint_type"], "DESTINATION")
             self.assertEqual(item["checkpoints"][0]["estimated_arrival_time"], "2026-12-20T08:00:00+05:30")
+
+    def test_departure_timezone_offsets_preserved_across_checkpoints(self) -> None:
+        cases = [
+            ("2026-12-20T08:00:00+05:30", "+05:30", "2026-12-20T10:00:00+05:30"),
+            ("2026-12-20T08:00:00+00:00", "+00:00", "2026-12-20T10:00:00+00:00"),
+            ("2026-12-20T08:00:00-04:00", "-04:00", "2026-12-20T10:00:00-04:00"),
+        ]
+        duration_seconds = 7200  # 2 hours
+
+        for departure_input, expected_offset, expected_destination_eta in cases:
+            with self.subTest(departure_input=departure_input):
+                response = self.client.post(
+                    "/api/checkpoints/generate/",
+                    data={
+                        "routes": [
+                            {
+                                "route_id": "route_tz",
+                                "encoded_polyline": NORTH_SOUTH_POLYLINE,
+                                "distance_meters": 111195,
+                                "duration_seconds": duration_seconds,
+                            }
+                        ],
+                        "interval_miles": 25,
+                        "departure_datetime": departure_input,
+                    },
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 200)
+                route_result = response.data["routes"][0]
+                checkpoints = route_result["checkpoints"]
+
+                # START matches supplied departure_datetime exactly including offset
+                self.assertEqual(checkpoints[0]["estimated_arrival_time"], departure_input)
+                # DESTINATION matches departure + duration with the same offset
+                self.assertEqual(checkpoints[-1]["estimated_arrival_time"], expected_destination_eta)
+
+                # Every checkpoint retains the original offset and intermediate ETA is proportional
+                departure_dt = datetime.fromisoformat(departure_input)
+                for cp in checkpoints:
+                    self.assertTrue(cp["estimated_arrival_time"].endswith(expected_offset))
+                    if cp["checkpoint_type"] == "INTERMEDIATE":
+                        ratio = cp["distance_from_origin_km"] / route_result["total_distance_km"]
+                        expected_mid = departure_dt + timedelta(seconds=round(duration_seconds * ratio))
+                        actual_mid = datetime.fromisoformat(cp["estimated_arrival_time"])
+                        self.assertLessEqual(abs((actual_mid - expected_mid).total_seconds()), 2.0)
+
+    def test_z_suffix_normalized_to_utc_offset(self) -> None:
+        response = self.client.post(
+            "/api/checkpoints/generate/",
+            data={
+                "routes": [
+                    {
+                        "route_id": "route_z",
+                        "encoded_polyline": NORTH_SOUTH_POLYLINE,
+                        "distance_meters": 111195,
+                        "duration_seconds": 3600,
+                    }
+                ],
+                "interval_miles": 25,
+                "departure_datetime": "2026-12-20T08:00:00Z",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        checkpoints = response.data["routes"][0]["checkpoints"]
+        self.assertEqual(checkpoints[0]["estimated_arrival_time"], "2026-12-20T08:00:00+00:00")
+        self.assertEqual(checkpoints[-1]["estimated_arrival_time"], "2026-12-20T09:00:00+00:00")
+
+    def test_timezone_naive_departure_datetime_rejected(self) -> None:
+        for naive_value in ["2026-12-20T08:00:00", "2026-12-20"]:
+            with self.subTest(naive_value=naive_value):
+                response = self.client.post(
+                    "/api/checkpoints/generate/",
+                    data={
+                        "routes": [
+                            {
+                                "route_id": "route_naive",
+                                "encoded_polyline": NORTH_SOUTH_POLYLINE,
+                                "distance_meters": 111195,
+                                "duration_seconds": 3600,
+                            }
+                        ],
+                        "interval_miles": 25,
+                        "departure_datetime": naive_value,
+                    },
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(response.data["success"])
+                self.assertIn("departure_datetime", response.data["details"])
+
+    def test_api_missing_departure_datetime_returns_null_etas(self) -> None:
+        response = self.client.post(
+            "/api/checkpoints/generate/",
+            data={
+                "routes": [
+                    {
+                        "route_id": "route_null",
+                        "encoded_polyline": NORTH_SOUTH_POLYLINE,
+                        "distance_meters": 111195,
+                        "duration_seconds": 3600,
+                    }
+                ],
+                "interval_miles": 25,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["departure_time_provided"])
+        for cp in response.data["routes"][0]["checkpoints"]:
+            self.assertIsNone(cp["estimated_arrival_time"])
+
