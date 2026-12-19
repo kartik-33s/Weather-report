@@ -5,10 +5,19 @@ interface RouteCardProps {
   route: RouteOption;
   index: number;
   isSelected: boolean;
+  checkpointCount?: number;
+  isGeneratingCheckpoints?: boolean;
   onSelect: (routeId: string) => void;
 }
 
-export function RouteCard({ route, index, isSelected, onSelect }: RouteCardProps) {
+export function RouteCard({
+  route,
+  index,
+  isSelected,
+  checkpointCount,
+  isGeneratingCheckpoints = false,
+  onSelect,
+}: RouteCardProps) {
   const color = getRouteColor(index);
 
   return (
@@ -46,7 +55,7 @@ export function RouteCard({ route, index, isSelected, onSelect }: RouteCardProps
 
       <p className="mt-1.5 text-xs text-slate-600 line-clamp-2">{route.summary}</p>
 
-      <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-4 text-xs">
+      <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-xs">
         <div>
           <span className="text-slate-500 block">Distance</span>
           <span className="font-mono font-semibold text-slate-900 tabular-nums">
@@ -54,17 +63,24 @@ export function RouteCard({ route, index, isSelected, onSelect }: RouteCardProps
           </span>
         </div>
 
-        <div className="text-right">
+        <div>
           <span className="text-slate-500 block">Duration</span>
           <span className="font-mono font-semibold text-slate-900 tabular-nums">
             {route.duration_text}
+          </span>
+        </div>
+
+        <div className="text-right">
+          <span className="text-slate-500 block">Checkpoints</span>
+          <span className="font-mono font-semibold text-slate-900 tabular-nums">
+            {isGeneratingCheckpoints ? '…' : checkpointCount !== undefined ? checkpointCount : '—'}
           </span>
         </div>
       </div>
 
       <p className="mt-2.5 text-[11px] text-slate-500">
         {isSelected
-          ? 'Selected for further weather analysis'
+          ? 'Selected route — checkpoints highlighted on map'
           : index === 0
             ? 'Fastest route from Google Routes API'
             : 'Alternative route from Google Routes API'}

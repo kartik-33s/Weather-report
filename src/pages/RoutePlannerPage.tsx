@@ -1,16 +1,44 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { AlertTriangle, ArrowUpDown, Info, Loader2, Route as RouteIcon } from 'lucide-react';
+import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon } from 'lucide-react';
+import { CheckpointDetailsPanel } from '@/src/components/CheckpointDetailsPanel';
 import { LocationInput } from '@/src/components/LocationInput';
 import { RouteCard } from '@/src/components/RouteCard';
 import { RouteMap } from '@/src/components/RouteMap';
+import { generateCheckpoints } from '@/src/services/checkpointsService';
 import { fetchRouteAlternatives } from '@/src/services/routesService';
-import type { RouteOption } from '@/src/types/routes';
+import {
+  CHECKPOINT_INTERVAL_OPTIONS,
+  DEFAULT_CHECKPOINT_INTERVAL_MILES,
+  type CheckpointIntervalMiles,
+  type CheckpointItem,
+  type RouteCheckpoints,
+} from '@/src/types/checkpoints';
+import { getRouteColor, type RouteOption } from '@/src/types/routes';
 
 const DEFAULT_DRIVE_NOTICE =
   'Routes use Google Routes API standard DRIVE mode and are not validated for commercial truck height, width, weight, axle, or restricted-road limits.';
 
 const MAPS_JS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
+
+/** Format a datetime-local string (YYYY-MM-DDTHH:mm) with the browser's local timezone offset. */
+function toIsoWithLocalOffset(localValue: string): string | null {
+  const trimmed = localValue.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  const offsetMinutes = -date.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absMinutes = Math.abs(offsetMinutes);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const offsetStr = `${sign}${pad(Math.floor(absMinutes / 60))}:${pad(absMinutes % 60)}`;
+  const normalized = trimmed.length === 16 ? `${trimmed}:00` : trimmed;
+  return `${normalized}${offsetStr}`;
+}
 
 export function RoutePlannerPage() {
   const [origin, setOrigin] = useState('');
@@ -22,7 +50,105 @@ export function RoutePlannerPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
 
+  // Phase 3 checkpoint state
+  const [intervalMiles, setIntervalMiles] = useState<CheckpointIntervalMiles>(
+    DEFAULT_CHECKPOINT_INTERVAL_MILES,
+  );
+  const [departureInput, setDepartureInput] = useState<string>('');
+  const [checkpointsByRoute, setCheckpointsByRoute] = useState<Record<string, RouteCheckpoints>>({});
+  const [isGeneratingCheckpoints, setIsGeneratingCheckpoints] = useState(false);
+  const [checkpointError, setCheckpointError] = useState<string | null>(null);
+  const [etaNotice, setEtaNotice] = useState<string | null>(null);
+  const [selectedCheckpoint, setSelectedCheckpoint] = useState<CheckpointItem | null>(null);
+  const requestCounterRef = useRef(0);
+
   const hasValidMapsKey = MAPS_JS_API_KEY.length > 0 && !MAPS_JS_API_KEY.startsWith('MY_');
+
+  const runCheckpointGeneration = useCallback(
+    async (
+      targetRoutes: RouteOption[],
+      interval: CheckpointIntervalMiles,
+      localDeparture: string,
+    ) => {
+      if (targetRoutes.length === 0) {
+        setCheckpointsByRoute({});
+        setSelectedCheckpoint(null);
+        setCheckpointError(null);
+        setEtaNotice(null);
+        return;
+      }
+
+      const requestId = ++requestCounterRef.current;
+      setIsGeneratingCheckpoints(true);
+      setCheckpointError(null);
+
+      const validPayloadRoutes = targetRoutes.filter(
+        (r) => r.encoded_polyline && r.distance_meters > 0 && r.duration_seconds > 0,
+      );
+
+      if (validPayloadRoutes.length === 0) {
+        setIsGeneratingCheckpoints(false);
+        setCheckpointsByRoute({});
+        setCheckpointError('Returned routes did not include valid geometry for checkpoint generation.');
+        return;
+      }
+
+      const result = await generateCheckpoints({
+        routes: validPayloadRoutes.map((r) => ({
+          route_id: r.route_id,
+          encoded_polyline: r.encoded_polyline,
+          distance_meters: r.distance_meters,
+          duration_seconds: r.duration_seconds,
+        })),
+        interval_miles: interval,
+        departure_datetime: toIsoWithLocalOffset(localDeparture),
+      });
+
+      // Ignore stale responses if the user changed interval or re-searched.
+      if (requestId !== requestCounterRef.current) {
+        return;
+      }
+
+      setIsGeneratingCheckpoints(false);
+
+      if (!result.success) {
+        setCheckpointsByRoute({});
+        setSelectedCheckpoint(null);
+        setCheckpointError(result.errorMessage ?? 'Unable to generate route checkpoints.');
+        return;
+      }
+
+      const nextMap: Record<string, RouteCheckpoints> = {};
+      for (const routeResult of result.routes) {
+        nextMap[routeResult.route_id] = routeResult;
+      }
+      setCheckpointsByRoute(nextMap);
+      setEtaNotice(result.etaNotice);
+      setSelectedCheckpoint(null);
+    },
+    [],
+  );
+
+  // Regenerate checkpoints when interval or departure time changes while routes are displayed.
+  const isInitialMountRef = useRef(true);
+  useEffect(() => {
+    if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
+      return;
+    }
+    if (routes.length === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runCheckpointGeneration(routes, intervalMiles, departureInput);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [departureInput, intervalMiles, routes, runCheckpointGeneration]);
+
+  const handleSelectRoute = useCallback((routeId: string) => {
+    setSelectedRouteId(routeId);
+    setSelectedCheckpoint(null);
+  }, []);
 
   const handleSwap = () => {
     setOrigin(destination);
@@ -49,6 +175,7 @@ export function RoutePlannerPage() {
 
     setIsLoading(true);
     setErrorMessage(null);
+    setCheckpointError(null);
     setHasSearched(true);
 
     const result = await fetchRouteAlternatives({
@@ -61,16 +188,28 @@ export function RoutePlannerPage() {
     if (!result.success) {
       setRoutes([]);
       setSelectedRouteId(null);
+      setCheckpointsByRoute({});
+      setSelectedCheckpoint(null);
+      setEtaNotice(null);
       setErrorMessage(result.errorMessage ?? 'Unable to compute routes.');
       return;
     }
 
     setRoutes(result.routes);
     setSelectedRouteId(result.routes[0]?.route_id ?? null);
+    setSelectedCheckpoint(null);
     if (result.notice) {
       setNotice(result.notice);
     }
   };
+
+  const selectedRouteIndex = Math.max(
+    0,
+    routes.findIndex((r) => r.route_id === selectedRouteId),
+  );
+  const selectedRouteCheckpoints = selectedRouteId
+    ? checkpointsByRoute[selectedRouteId]?.checkpoints ?? []
+    : [];
 
   const plannerContent = (
     <div className="space-y-6">
@@ -79,12 +218,12 @@ export function RoutePlannerPage() {
           Route Planner
         </h1>
         <p className="text-sm text-slate-600">
-          Compare up to three driving route alternatives returned by the Google Routes API.
+          Compare up to three driving routes and generate evenly spaced checkpoints along the road geometry.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
-        {/* Left Rail: Route Form + Route Comparison Cards */}
+        {/* Left Rail: Route Form + Checkpoint Controls + Route Comparison Cards */}
         <div className="space-y-5">
           <form
             onSubmit={handleSubmit}
@@ -123,6 +262,67 @@ export function RoutePlannerPage() {
               disabled={isLoading}
             />
 
+            {/* Checkpoint Interval Selector */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <span className="text-xs font-medium text-slate-700 block">
+                Checkpoint interval
+              </span>
+              <div
+                role="group"
+                aria-label="Checkpoint interval in miles"
+                className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md"
+              >
+                {CHECKPOINT_INTERVAL_OPTIONS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => setIntervalMiles(option)}
+                    aria-pressed={intervalMiles === option}
+                    className={`py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700 ${
+                      intervalMiles === option
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {option} miles
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Optional Departure Date & Time for proportional ETA estimation */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="departure-datetime-input"
+                className="text-xs font-medium text-slate-700 flex items-center gap-1.5"
+              >
+                <CalendarClock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span>Departure date &amp; time (optional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="departure-datetime-input"
+                  type="datetime-local"
+                  value={departureInput}
+                  onChange={(e) => setDepartureInput(e.target.value)}
+                  disabled={isLoading}
+                  className="w-full h-9 px-3 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                />
+                {departureInput && (
+                  <button
+                    type="button"
+                    onClick={() => setDepartureInput('')}
+                    className="h-9 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Required only to estimate checkpoint arrival times.
+              </p>
+            </div>
+
             <button
               type="submit"
               disabled={isLoading}
@@ -142,7 +342,7 @@ export function RoutePlannerPage() {
             </button>
           </form>
 
-          {/* Error state */}
+          {/* Route error state */}
           {errorMessage && (
             <div
               role="alert"
@@ -153,12 +353,32 @@ export function RoutePlannerPage() {
             </div>
           )}
 
+          {/* Checkpoint error state */}
+          {checkpointError && (
+            <div
+              role="alert"
+              className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-800"
+            >
+              <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">{checkpointError}</p>
+            </div>
+          )}
+
           {/* Routes list / Empty state */}
           {routes.length > 0 ? (
             <section aria-label="Available routes" className="space-y-3">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>{routes.length} {routes.length === 1 ? 'route' : 'routes'} available</span>
-                <span>Click a card to highlight</span>
+                <span>
+                  {routes.length} {routes.length === 1 ? 'route' : 'routes'} · every {intervalMiles} mi
+                </span>
+                {isGeneratingCheckpoints ? (
+                  <span className="inline-flex items-center gap-1.5 text-blue-700 font-medium">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span>Updating checkpoints…</span>
+                  </span>
+                ) : (
+                  <span>Click a card to highlight</span>
+                )}
               </div>
               {routes.map((route, index) => (
                 <RouteCard
@@ -166,9 +386,30 @@ export function RoutePlannerPage() {
                   route={route}
                   index={index}
                   isSelected={route.route_id === selectedRouteId}
-                  onSelect={setSelectedRouteId}
+                  checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
+                  isGeneratingCheckpoints={isGeneratingCheckpoints}
+                  onSelect={handleSelectRoute}
                 />
               ))}
+
+              {/* ETA approximation or missing departure notice */}
+              {etaNotice && !isGeneratingCheckpoints && (
+                <div
+                  className={`rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs border ${
+                    departureInput
+                      ? 'bg-slate-50 border-slate-200 text-slate-600'
+                      : 'bg-amber-50 border-amber-200 text-amber-900'
+                  }`}
+                >
+                  <Info
+                    className={`h-4 w-4 shrink-0 mt-0.5 ${
+                      departureInput ? 'text-slate-500' : 'text-amber-700'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <p className="leading-relaxed">{etaNotice}</p>
+                </div>
+              )}
             </section>
           ) : (
             hasSearched &&
@@ -190,22 +431,58 @@ export function RoutePlannerPage() {
           </div>
         </div>
 
-        {/* Right Column: Interactive Google Map */}
-        <div className="min-w-0">
+        {/* Right Column: Interactive Google Map + Selected Checkpoint Details */}
+        <div className="min-w-0 space-y-4">
           {hasValidMapsKey ? (
             <RouteMap
               routes={routes}
               selectedRouteId={selectedRouteId}
-              onSelectRoute={setSelectedRouteId}
+              checkpoints={selectedRouteCheckpoints}
+              selectedCheckpointId={selectedCheckpoint?.checkpoint_id ?? null}
+              onSelectRoute={handleSelectRoute}
+              onSelectCheckpoint={setSelectedCheckpoint}
             />
           ) : (
-            <div className="w-full h-[460px] lg:h-[620px] rounded-lg border border-slate-200 bg-white flex flex-col items-center justify-center px-6 text-center space-y-2">
+            <div className="w-full h-[460px] lg:h-[600px] rounded-lg border border-slate-200 bg-white flex flex-col items-center justify-center px-6 text-center space-y-2">
               <p className="text-sm font-semibold text-slate-900">Google Map key not configured</p>
               <p className="text-xs text-slate-500 max-w-md leading-relaxed">
                 Set a browser-restricted <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 with Maps JavaScript API enabled in <span className="font-mono">frontend/.env</span>{' '}
-                to render the interactive map and route polylines.
+                to render the interactive map, route polylines, and checkpoint markers.
               </p>
+            </div>
+          )}
+
+          {selectedCheckpoint && (
+            <CheckpointDetailsPanel
+              checkpoint={selectedCheckpoint}
+              routeIndex={selectedRouteIndex}
+              onClose={() => setSelectedCheckpoint(null)}
+            />
+          )}
+
+          {/* Compact marker legend when checkpoints are visible */}
+          {selectedRouteCheckpoints.length > 0 && !selectedCheckpoint && (
+            <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-slate-900" aria-hidden="true" />
+                  <span>START (A)</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: getRouteColor(selectedRouteIndex) }}
+                    aria-hidden="true"
+                  />
+                  <span>INTERMEDIATE ({intervalMiles} mi)</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-red-600" aria-hidden="true" />
+                  <span>DESTINATION (B)</span>
+                </span>
+              </div>
+              <span className="text-slate-500">Click any marker for details</span>
             </div>
           )}
         </div>

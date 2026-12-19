@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 2: Google Maps Routes API Integration
+# Weather-Aware Truck Routing — Phase 3: Route Checkpoint Generation
 
 A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), and **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API).
 
-Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Weather forecasts, checkpoints, ETA weather adjustments, risk scoring, load-based rules, recommendation engines, and heatmaps remain deferred to later phases.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with optional proportional ETA estimation. Weather forecasts, risk scoring, load-based rules, recommendation engines, and heatmaps remain deferred to later phases.
 
 ---
 
@@ -36,12 +36,22 @@ weather-truck-routing/
 │   │   ├── urls.py
 │   │   └── wsgi.py
 │   ├── apps/
-│   │   └── routes/
+│   │   ├── routes/
+│   │   │   ├── services/
+│   │   │   │   └── google_routes_service.py  # Routes API computeRoutes client
+│   │   │   ├── apps.py
+│   │   │   ├── serializers.py
+│   │   │   ├── tests.py
+│   │   │   ├── urls.py
+│   │   │   └── views.py
+│   │   └── checkpoints/
 │   │       ├── services/
-│   │       │   └── google_routes_service.py  # Routes API computeRoutes client
+│   │       │   └── checkpoint_generator.py   # Polyline decoder, Haversine, interpolation, ETAs
+│   │       ├── tests/
+│   │       │   └── test_checkpoints.py
 │   │       ├── apps.py
+│   │       ├── models.py
 │   │       ├── serializers.py
-│   │       ├── tests.py
 │   │       ├── urls.py
 │   │       └── views.py
 │   ├── core/
@@ -272,6 +282,64 @@ Calls Google Routes API (`https://routes.googleapis.com/directions/v2:computeRou
 | `503` | `GOOGLE_MAPS_API_KEY` is not configured on the server |
 | `504` | Upstream Google Routes API request timed out (12 s limit) |
 
+### `POST /api/checkpoints/generate/`
+
+Decodes each route's Google encoded polyline, calculates cumulative geographical distance with the Haversine formula (`1 mile = 1.609344 km`), interpolates evenly spaced checkpoints at `10`, `25`, or `50` mile intervals along the actual road path, and includes `START` and `DESTINATION` checkpoints without duplicates.
+
+**Request body**
+
+```json
+{
+  "routes": [
+    {
+      "route_id": "route_1",
+      "encoded_polyline": "...",
+      "distance_meters": 225000,
+      "duration_seconds": 20400
+    }
+  ],
+  "interval_miles": 25,
+  "departure_datetime": "2026-12-20T08:00:00+05:30"
+}
+```
+
+**Success response — `HTTP 200 OK`**
+
+```json
+{
+  "success": true,
+  "interval_miles": 25,
+  "departure_time_provided": true,
+  "eta_notice": "Estimated arrival times use proportional travel-time interpolation and may differ from actual arrival times due to traffic, stops, and road conditions.",
+  "routes": [
+    {
+      "route_id": "route_1",
+      "interval_miles": 25,
+      "total_distance_miles": 139.81,
+      "total_distance_km": 225.0,
+      "route_distance_meters": 225000,
+      "duration_seconds": 20400,
+      "checkpoint_count": 7,
+      "checkpoints": [
+        {
+          "checkpoint_id": "route_1_cp_001",
+          "route_id": "route_1",
+          "sequence_number": 1,
+          "latitude": 32.110866,
+          "longitude": 76.536211,
+          "distance_from_origin_miles": 0.0,
+          "distance_from_origin_km": 0.0,
+          "checkpoint_type": "START",
+          "estimated_arrival_time": "2026-12-20T08:00:00+05:30"
+        }
+      ]
+    }
+  ]
+}
+```
+
+If `departure_datetime` is omitted or empty, all `estimated_arrival_time` fields are returned as `null` with `departure_time_provided: false`.
+
 ---
 
 ## Troubleshooting
@@ -288,8 +356,9 @@ Calls Google Routes API (`https://routes.googleapis.com/directions/v2:computeRou
 
 ---
 
-## Phase 2 Scope & Known Limitations
+## Phase 3 Scope & Known Limitations
 
-- **Active in Phase 2:** Google Routes API (`POST /api/routes/`), interactive Google Map (`@vis.gl/react-google-maps`), optional Places API (New) autocomplete, distinct route polylines, bounds fitting, and route selection.
-- **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**. Commercial truck restriction validation is outside standard `DRIVE` routing.
-- **Deferred to Phase 3+:** WeatherAPI calls, route checkpoints, ETA weather adjustments, risk scoring, load-based rules, recommendation algorithms, and weather heatmaps.
+- **Active in Phase 3:** Polyline decoding, Haversine cumulative distance checkpoint generation (`10` / `25` / `50` miles), `START` / `INTERMEDIATE` / `DESTINATION` markers, selected-route checkpoint highlighting, checkpoint details panel, and optional proportional ETA estimation.
+- **ETA Approximation:** Checkpoint arrival times use linear proportional travel-time interpolation (`total_duration * (checkpoint_distance / total_distance)`) and may differ from actual arrival times due to traffic, stops, grades, and road conditions.
+- **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**.
+- **Deferred to Phase 4+:** WeatherAPI calls, weather forecasts, risk scoring, load-based rules, recommendation algorithms, and weather heatmaps.

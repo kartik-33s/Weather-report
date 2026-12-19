@@ -28,6 +28,15 @@ const GOOGLE_ROUTES_FIELD_MASK = [
   'routes.legs.endLocation',
 ].join(',');
 
+const MILES_TO_KM = 1.609344;
+const EARTH_RADIUS_KM = 6371.0088;
+const ALLOWED_INTERVAL_MILES = new Set([10, 25, 50]);
+const DUPLICATE_EPSILON_KM = 0.05;
+const ETA_APPROXIMATION_NOTICE =
+  'Estimated arrival times use proportional travel-time interpolation and may differ from actual arrival times due to traffic, stops, and road conditions.';
+const MISSING_DEPARTURE_NOTICE =
+  'Departure date and time are required to calculate estimated arrival times.';
+
 interface SqliteStatement {
   get(): { ok?: number } | undefined;
 }
@@ -149,6 +158,197 @@ function normalizeRoutes(rawRoutes: GoogleRoute[]) {
       destination_location: destinationLocation,
     };
   });
+}
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function decodeEncodedPolyline(encoded: string): Array<[number, number]> {
+  if (typeof encoded !== 'string' || !encoded.trim()) {
+    throw new Error('Encoded polyline must be a non-empty string.');
+  }
+
+  const coordinates: Array<[number, number]> = [];
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+
+  while (index < encoded.length) {
+    let result = 0;
+    let shift = 0;
+    let byte = 0;
+    do {
+      if (index >= encoded.length) {
+        throw new Error('Encoded polyline is truncated or malformed.');
+      }
+      byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) {
+        throw new Error('Encoded polyline contains invalid characters.');
+      }
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+      if (shift > 35) {
+        throw new Error('Encoded polyline coordinate overflow.');
+      }
+    } while (byte >= 0x20);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+    result = 0;
+    shift = 0;
+    do {
+      if (index >= encoded.length) {
+        throw new Error('Encoded polyline is truncated or malformed.');
+      }
+      byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) {
+        throw new Error('Encoded polyline contains invalid characters.');
+      }
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+      if (shift > 35) {
+        throw new Error('Encoded polyline coordinate overflow.');
+      }
+    } while (byte >= 0x20);
+    lng += result & 1 ? ~(result >> 1) : result >> 1;
+
+    const decodedLat = lat / 1e5;
+    const decodedLng = lng / 1e5;
+    if (decodedLat < -90 || decodedLat > 90 || decodedLng < -180 || decodedLng > 180) {
+      throw new Error('Decoded polyline coordinate is out of valid latitude/longitude bounds.');
+    }
+    coordinates.push([decodedLat, decodedLng]);
+  }
+
+  if (coordinates.length < 2) {
+    throw new Error('Encoded polyline must contain at least two coordinates.');
+  }
+
+  return coordinates;
+}
+
+function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dPhi = toRad(lat2 - lat1);
+  const dLambda = toRad(lng2 - lng1);
+  const sinPhi = Math.sin(dPhi / 2);
+  const sinLambda = Math.sin(dLambda / 2);
+  const a = Math.min(1, Math.max(0, sinPhi * sinPhi + Math.cos(phi1) * Math.cos(phi2) * sinLambda * sinLambda));
+  return EARTH_RADIUS_KM * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function formatOffsetIsoWithElapsed(baseIso: string, baseMs: number, elapsedSeconds: number): string {
+  const targetMs = baseMs + elapsedSeconds * 1000;
+  const offsetMatch = baseIso.match(/([+-])(\d{2}):(\d{2})$/);
+  if (!offsetMatch) {
+    return new Date(targetMs).toISOString();
+  }
+  const sign = offsetMatch[1] === '-' ? -1 : 1;
+  const offsetMinutes = sign * (Number.parseInt(offsetMatch[2], 10) * 60 + Number.parseInt(offsetMatch[3], 10));
+  const shifted = new Date(targetMs + offsetMinutes * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}T${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}:${pad(shifted.getUTCSeconds())}${offsetMatch[0]}`;
+}
+
+function generateRouteCheckpoints(
+  routeId: string,
+  encodedPolyline: string,
+  distanceMeters: number,
+  durationSeconds: number,
+  intervalMiles: number,
+  departureIso: string | null,
+  departureMs: number | null,
+) {
+  const coordinates = decodeEncodedPolyline(encodedPolyline);
+  const intervalKm = intervalMiles * MILES_TO_KM;
+
+  const cumulativeKm: number[] = [0];
+  for (let i = 1; i < coordinates.length; i += 1) {
+    const prev = coordinates[i - 1];
+    const curr = coordinates[i];
+    cumulativeKm.push(cumulativeKm[i - 1] + haversineDistanceKm(prev[0], prev[1], curr[0], curr[1]));
+  }
+
+  const totalPolylineKm = cumulativeKm[cumulativeKm.length - 1];
+  if (totalPolylineKm <= 0) {
+    throw new Error('Decoded route polyline has zero total length.');
+  }
+
+  const estimateEta = (distKm: number): string | null => {
+    if (departureIso === null || departureMs === null) {
+      return null;
+    }
+    const ratio = totalPolylineKm <= 0 ? 0 : Math.min(1, Math.max(0, distKm / totalPolylineKm));
+    const elapsedSeconds = Math.round(durationSeconds * ratio);
+    return formatOffsetIsoWithElapsed(departureIso, departureMs, elapsedSeconds);
+  };
+
+  const makeCheckpoint = (
+    seq: number,
+    lat: number,
+    lng: number,
+    distKm: number,
+    distMiles: number,
+    checkpointType: 'START' | 'INTERMEDIATE' | 'DESTINATION',
+  ) => ({
+    checkpoint_id: `${routeId}_cp_${String(seq).padStart(3, '0')}`,
+    route_id: routeId,
+    sequence_number: seq,
+    latitude: roundTo(lat, 6),
+    longitude: roundTo(lng, 6),
+    distance_from_origin_miles: roundTo(distMiles, 2),
+    distance_from_origin_km: roundTo(distKm, 2),
+    checkpoint_type: checkpointType,
+    estimated_arrival_time: estimateEta(distKm),
+  });
+
+  const checkpoints = [makeCheckpoint(1, coordinates[0][0], coordinates[0][1], 0, 0, 'START')];
+
+  let nextStep = 1;
+  let nextTargetKm = nextStep * intervalKm;
+  let segIndex = 0;
+
+  while (segIndex < coordinates.length - 1 && nextTargetKm < totalPolylineKm - DUPLICATE_EPSILON_KM) {
+    const segStartKm = cumulativeKm[segIndex];
+    const segEndKm = cumulativeKm[segIndex + 1];
+    const segLenKm = segEndKm - segStartKm;
+    if (segLenKm <= 0 || segEndKm < nextTargetKm) {
+      segIndex += 1;
+      continue;
+    }
+
+    const fraction = Math.min(1, Math.max(0, (nextTargetKm - segStartKm) / segLenKm));
+    const p1 = coordinates[segIndex];
+    const p2 = coordinates[segIndex + 1];
+    const lat = p1[0] + (p2[0] - p1[0]) * fraction;
+    const lng = p1[1] + (p2[1] - p1[1]) * fraction;
+
+    checkpoints.push(
+      makeCheckpoint(checkpoints.length + 1, lat, lng, nextTargetKm, nextStep * intervalMiles, 'INTERMEDIATE'),
+    );
+    nextStep += 1;
+    nextTargetKm = nextStep * intervalKm;
+  }
+
+  const end = coordinates[coordinates.length - 1];
+  const totalDistanceMiles = totalPolylineKm / MILES_TO_KM;
+  checkpoints.push(
+    makeCheckpoint(checkpoints.length + 1, end[0], end[1], totalPolylineKm, totalDistanceMiles, 'DESTINATION'),
+  );
+
+  return {
+    route_id: routeId,
+    interval_miles: intervalMiles,
+    total_distance_miles: roundTo(totalDistanceMiles, 2),
+    total_distance_km: roundTo(totalPolylineKm, 2),
+    route_distance_meters: distanceMeters,
+    duration_seconds: durationSeconds,
+    checkpoint_count: checkpoints.length,
+    checkpoints,
+  };
 }
 
 async function createServer(): Promise<void> {
@@ -332,6 +532,120 @@ async function createServer(): Promise<void> {
 
   app.post('/api/routes', handleComputeRoutes);
   app.post('/api/routes/', handleComputeRoutes);
+
+  // Cloud preview handler for POST /api/checkpoints/generate/ (mirrors Django apps.checkpoints.views.GenerateCheckpointsView).
+  const handleGenerateCheckpoints = (req: Request, res: Response): void => {
+    const body = req.body as {
+      routes?: unknown;
+      interval_miles?: unknown;
+      departure_datetime?: unknown;
+    };
+
+    const details: Record<string, string[]> = {};
+    const intervalRaw = body?.interval_miles === undefined ? 25 : body.interval_miles;
+    const intervalMiles = typeof intervalRaw === 'number' && Number.isInteger(intervalRaw) ? intervalRaw : NaN;
+    if (!ALLOWED_INTERVAL_MILES.has(intervalMiles)) {
+      details.interval_miles = ['Interval must be one of 10, 25, or 50 miles.'];
+    }
+
+    let departureIso: string | null = null;
+    let departureMs: number | null = null;
+    if (body?.departure_datetime !== undefined && body.departure_datetime !== null && body.departure_datetime !== '') {
+      if (typeof body.departure_datetime !== 'string') {
+        details.departure_datetime = ['Departure date/time must be a valid ISO-8601 string.'];
+      } else {
+        const parsedMs = Date.parse(body.departure_datetime);
+        if (Number.isNaN(parsedMs)) {
+          details.departure_datetime = ['Departure date/time is not a valid ISO-8601 date/time.'];
+        } else {
+          departureIso = body.departure_datetime.trim();
+          departureMs = parsedMs;
+        }
+      }
+    }
+
+    const rawRoutes = Array.isArray(body?.routes) ? body.routes : null;
+    if (!rawRoutes || rawRoutes.length === 0) {
+      details.routes = ['At least one route is required.'];
+    } else {
+      const seenIds = new Set<string>();
+      for (const item of rawRoutes) {
+        if (!item || typeof item !== 'object') {
+          details.routes = ['Each route must be an object.'];
+          break;
+        }
+        const r = item as Record<string, unknown>;
+        const routeId = typeof r.route_id === 'string' ? r.route_id.trim() : '';
+        const polyline = typeof r.encoded_polyline === 'string' ? r.encoded_polyline.trim() : '';
+        const dist = typeof r.distance_meters === 'number' ? r.distance_meters : NaN;
+        const dur = typeof r.duration_seconds === 'number' ? r.duration_seconds : NaN;
+
+        if (!routeId) {
+          details.routes = ['Each route must include a non-empty route_id.'];
+          break;
+        }
+        if (seenIds.has(routeId)) {
+          details.routes = [`Duplicate route_id '${routeId}' is not allowed in the same request.`];
+          break;
+        }
+        seenIds.add(routeId);
+        if (!polyline) {
+          details.routes = [`Route '${routeId}' must include a non-empty encoded_polyline.`];
+          break;
+        }
+        if (!Number.isInteger(dist) || dist <= 0) {
+          details.routes = [`Route '${routeId}' distance_meters must be a positive integer.`];
+          break;
+        }
+        if (!Number.isInteger(dur) || dur <= 0) {
+          details.routes = [`Route '${routeId}' duration_seconds must be a positive integer.`];
+          break;
+        }
+      }
+    }
+
+    if (Object.keys(details).length > 0) {
+      res.status(400).json({
+        success: false,
+        error: 'Invalid checkpoint generation request.',
+        details,
+        routes: [],
+      });
+      return;
+    }
+
+    try {
+      const results = (rawRoutes as Array<Record<string, unknown>>).map((r) =>
+        generateRouteCheckpoints(
+          String(r.route_id).trim(),
+          String(r.encoded_polyline).trim(),
+          r.distance_meters as number,
+          r.duration_seconds as number,
+          intervalMiles,
+          departureIso,
+          departureMs,
+        ),
+      );
+
+      res.status(200).json({
+        success: true,
+        interval_miles: intervalMiles,
+        departure_time_provided: departureIso !== null,
+        eta_notice: departureIso !== null ? ETA_APPROXIMATION_NOTICE : MISSING_DEPARTURE_NOTICE,
+        routes: results,
+      });
+    } catch (err: unknown) {
+      res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Unable to generate checkpoints.',
+        code: 'INVALID_POLYLINE',
+        routes: [],
+      });
+    }
+  };
+
+  app.post('/api/checkpoints/generate', handleGenerateCheckpoints);
+  app.post('/api/checkpoints/generate/', handleGenerateCheckpoints);
 
   const isProd = process.env.NODE_ENV === 'production';
 

@@ -7,11 +7,15 @@ import {
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
 import { getRouteColor, type RouteOption } from '@/types/routes';
+import type { CheckpointItem } from '@/types/checkpoints';
 
 interface RouteMapProps {
   routes: RouteOption[];
   selectedRouteId: string | null;
+  checkpoints: CheckpointItem[];
+  selectedCheckpointId: string | null;
   onSelectRoute: (routeId: string) => void;
+  onSelectCheckpoint: (checkpoint: CheckpointItem) => void;
 }
 
 const DEFAULT_CENTER = { lat: 31.35, lng: 76.65 };
@@ -68,7 +72,7 @@ function RoutePolylinesLayer({
         map,
         geodesic: true,
         strokeColor: getRouteColor(index),
-        strokeOpacity: isSelected ? 0.95 : 0.45,
+        strokeOpacity: isSelected ? 0.95 : 0.4,
         strokeWeight: isSelected ? 6 : 4,
         zIndex: isSelected ? 10 : 1,
         clickable: true,
@@ -103,15 +107,27 @@ function RoutePolylinesLayer({
   return null;
 }
 
-export function RouteMap({ routes, selectedRouteId, onSelectRoute }: RouteMapProps) {
-  const selectedRoute =
-    routes.find((route) => route.route_id === selectedRouteId) ?? routes[0] ?? null;
+export function RouteMap({
+  routes,
+  selectedRouteId,
+  checkpoints,
+  selectedCheckpointId,
+  onSelectRoute,
+  onSelectCheckpoint,
+}: RouteMapProps) {
+  const selectedIndex = Math.max(
+    0,
+    routes.findIndex((route) => route.route_id === selectedRouteId),
+  );
+  const selectedRoute = routes[selectedIndex] ?? routes[0] ?? null;
+  const routeColor = getRouteColor(selectedIndex);
 
+  const hasCheckpoints = checkpoints.length > 0;
   const originPos = selectedRoute?.origin_location ?? null;
   const destinationPos = selectedRoute?.destination_location ?? null;
 
   return (
-    <div className="w-full h-[460px] lg:h-[620px] rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
+    <div className="w-full h-[460px] lg:h-[600px] rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={DEFAULT_CENTER}
@@ -129,16 +145,90 @@ export function RouteMap({ routes, selectedRouteId, onSelectRoute }: RouteMapPro
           onSelectRoute={onSelectRoute}
         />
 
-        {originPos && (
-          <AdvancedMarker position={originPos} title="Origin">
-            <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" glyphText="A" />
-          </AdvancedMarker>
-        )}
+        {/* Render checkpoint markers for the selected route only to keep the map uncluttered */}
+        {hasCheckpoints ? (
+          checkpoints.map((cp) => {
+            const isActive = cp.checkpoint_id === selectedCheckpointId;
+            const tooltip = `#${cp.sequence_number} (${cp.checkpoint_type}) — ${cp.distance_from_origin_miles.toFixed(1)} mi`;
 
-        {destinationPos && (
-          <AdvancedMarker position={destinationPos} title="Destination">
-            <Pin background="#DC2626" borderColor="#FFFFFF" glyphColor="#FFFFFF" glyphText="B" />
-          </AdvancedMarker>
+            if (cp.checkpoint_type === 'START') {
+              return (
+                <AdvancedMarker
+                  key={cp.checkpoint_id}
+                  position={{ lat: cp.latitude, lng: cp.longitude }}
+                  title={tooltip}
+                  zIndex={isActive ? 50 : 30}
+                  onClick={() => onSelectCheckpoint(cp)}
+                >
+                  <Pin
+                    background="#0F172A"
+                    borderColor={isActive ? '#38BDF8' : '#FFFFFF'}
+                    glyphColor="#FFFFFF"
+                    glyphText="A"
+                    scale={isActive ? 1.15 : 1}
+                  />
+                </AdvancedMarker>
+              );
+            }
+
+            if (cp.checkpoint_type === 'DESTINATION') {
+              return (
+                <AdvancedMarker
+                  key={cp.checkpoint_id}
+                  position={{ lat: cp.latitude, lng: cp.longitude }}
+                  title={tooltip}
+                  zIndex={isActive ? 50 : 30}
+                  onClick={() => onSelectCheckpoint(cp)}
+                >
+                  <Pin
+                    background="#DC2626"
+                    borderColor={isActive ? '#FDE047' : '#FFFFFF'}
+                    glyphColor="#FFFFFF"
+                    glyphText="B"
+                    scale={isActive ? 1.15 : 1}
+                  />
+                </AdvancedMarker>
+              );
+            }
+
+            return (
+              <AdvancedMarker
+                key={cp.checkpoint_id}
+                position={{ lat: cp.latitude, lng: cp.longitude }}
+                title={tooltip}
+                zIndex={isActive ? 45 : 20}
+                onClick={() => onSelectCheckpoint(cp)}
+              >
+                <div
+                  className={`rounded-full border-2 shadow-sm flex items-center justify-center transition-transform ${
+                    isActive ? 'h-5 w-5 border-slate-900 scale-110' : 'h-3.5 w-3.5 border-white hover:scale-125'
+                  }`}
+                  style={{ backgroundColor: isActive ? '#FFFFFF' : routeColor }}
+                >
+                  {isActive && (
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: routeColor }}
+                    />
+                  )}
+                </div>
+              </AdvancedMarker>
+            );
+          })
+        ) : (
+          <>
+            {originPos && (
+              <AdvancedMarker position={originPos} title="Origin">
+                <Pin background="#0F172A" borderColor="#FFFFFF" glyphColor="#FFFFFF" glyphText="A" />
+              </AdvancedMarker>
+            )}
+
+            {destinationPos && (
+              <AdvancedMarker position={destinationPos} title="Destination">
+                <Pin background="#DC2626" borderColor="#FFFFFF" glyphColor="#FFFFFF" glyphText="B" />
+              </AdvancedMarker>
+            )}
+          </>
         )}
       </GoogleMap>
     </div>
