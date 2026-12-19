@@ -197,3 +197,83 @@ class RoutesEndpointTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(response.json()["code"], "API_KEY_MISSING")
+
+    def test_coordinate_route_request_sends_latlng_waypoints(self) -> None:
+        """Selected autocomplete coordinates should be sent as exact Routes API v2 latLng waypoints."""
+        mock_cm = _build_mock_google_response(SAMPLE_GOOGLE_ROUTES_PAYLOAD)
+        with patch(
+            "apps.routes.services.google_routes_service.urllib.request.urlopen",
+            return_value=mock_cm,
+        ) as mock_open:
+            response = self.client.post(
+                self.url,
+                {
+                    "origin": "New Delhi Railway Station, New Delhi, Delhi, India",
+                    "destination": "Chandigarh, India",
+                    "origin_place_id": "ChIJ-origin-1",
+                    "destination_place_id": "ChIJ-dest-2",
+                    "origin_location": {"lat": 28.6429, "lng": 77.2191},
+                    "destination_location": {"lat": 30.7333, "lng": 76.7794},
+                },
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.json()["success"])
+        sent_request = mock_open.call_args.args[0]
+        sent_payload = json.loads(sent_request.data.decode("utf-8"))
+        self.assertEqual(
+            sent_payload["origin"],
+            {"location": {"latLng": {"latitude": 28.6429, "longitude": 77.2191}}},
+        )
+        self.assertEqual(
+            sent_payload["destination"],
+            {"location": {"latLng": {"latitude": 30.7333, "longitude": 76.7794}}},
+        )
+
+    def test_invalid_coordinates_return_400(self) -> None:
+        response = self.client.post(
+            self.url,
+            {
+                "origin": "Delhi, India",
+                "destination": "Chandigarh, India",
+                "origin_location": {"lat": 95.0, "lng": 77.209},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.json()["success"])
+        self.assertIn("origin_location", response.json()["details"])
+
+    def test_same_place_id_returns_400(self) -> None:
+        response = self.client.post(
+            self.url,
+            {
+                "origin": "Delhi",
+                "destination": "New Delhi, Delhi, India",
+                "origin_place_id": "ChIJL_P_CXMEDTkRw0ZdG-0GVvw",
+                "destination_place_id": "ChIJL_P_CXMEDTkRw0ZdG-0GVvw",
+                "origin_location": {"lat": 28.7041, "lng": 77.1025},
+                "destination_location": {"lat": 28.7042, "lng": 77.1026},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.json()["success"])
+        self.assertIn("destination", response.json()["details"])
+
+    def test_same_coordinates_return_400(self) -> None:
+        response = self.client.post(
+            self.url,
+            {
+                "origin": "Terminal A",
+                "destination": "Terminal B",
+                "origin_location": {"lat": 28.5562, "lng": 77.1000},
+                "destination_location": {"lat": 28.5562, "lng": 77.1000},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.json()["success"])
+        self.assertIn("destination", response.json()["details"])
+

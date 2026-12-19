@@ -16,9 +16,21 @@ export interface RouteOption {
   destination_location?: LatLngPoint | null;
 }
 
+export interface SelectedPlace {
+  place_id: string;
+  name: string;
+  formatted_address: string;
+  latitude: number;
+  longitude: number;
+}
+
 export interface RoutesRequest {
   origin: string;
   destination: string;
+  origin_location?: LatLngPoint;
+  destination_location?: LatLngPoint;
+  origin_place_id?: string;
+  destination_place_id?: string;
 }
 
 export interface RoutesApiResponse {

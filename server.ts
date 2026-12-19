@@ -404,6 +404,31 @@ async function createServer(): Promise<void> {
     const rawOrigin = typeof req.body?.origin === 'string' ? req.body.origin.trim() : '';
     const rawDestination =
       typeof req.body?.destination === 'string' ? req.body.destination.trim() : '';
+    const originPlaceId =
+      typeof req.body?.origin_place_id === 'string' ? req.body.origin_place_id.trim() : '';
+    const destinationPlaceId =
+      typeof req.body?.destination_place_id === 'string' ? req.body.destination_place_id.trim() : '';
+
+    const parseCoord = (
+      raw: unknown,
+    ): { ok: true; value: { lat: number; lng: number } | null } | { ok: false; error: string } => {
+      if (raw === undefined || raw === null) {
+        return { ok: true, value: null };
+      }
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        return { ok: false, error: 'Coordinates must be an object with lat and lng numbers.' };
+      }
+      const obj = raw as Record<string, unknown>;
+      const lat = typeof obj.lat === 'number' ? obj.lat : Number(obj.lat);
+      const lng = typeof obj.lng === 'number' ? obj.lng : Number(obj.lng);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+        return { ok: false, error: 'Latitude must be a number between -90 and 90.' };
+      }
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+        return { ok: false, error: 'Longitude must be a number between -180 and 180.' };
+      }
+      return { ok: true, value: { lat, lng } };
+    };
 
     const details: Record<string, string[]> = {};
     if (rawOrigin.length < 2 || rawOrigin.length > 256) {
@@ -414,8 +439,38 @@ async function createServer(): Promise<void> {
         rawDestination ? 'Destination must be between 2 and 256 characters.' : 'Destination is required.',
       ];
     }
-    if (Object.keys(details).length === 0 && rawOrigin.toLowerCase() === rawDestination.toLowerCase()) {
-      details.destination = ['Destination must be different from the origin.'];
+
+    const parsedOriginLoc = parseCoord(req.body?.origin_location);
+    if (!parsedOriginLoc.ok) {
+      details.origin_location = [parsedOriginLoc.error];
+    }
+    const parsedDestinationLoc = parseCoord(req.body?.destination_location);
+    if (!parsedDestinationLoc.ok) {
+      details.destination_location = [parsedDestinationLoc.error];
+    }
+
+    if (Object.keys(details).length === 0) {
+      const originLoc = parsedOriginLoc.ok ? parsedOriginLoc.value : null;
+      const destLoc = parsedDestinationLoc.ok ? parsedDestinationLoc.value : null;
+      const samePlaceId = Boolean(originPlaceId && destinationPlaceId && originPlaceId === destinationPlaceId);
+      const sameCoords = Boolean(
+        originLoc &&
+          destLoc &&
+          Math.abs(originLoc.lat - destLoc.lat) < 1e-6 &&
+          Math.abs(originLoc.lng - destLoc.lng) < 1e-6,
+      );
+      const hasDistinctPlaceIds = Boolean(
+        originPlaceId && destinationPlaceId && originPlaceId !== destinationPlaceId,
+      );
+      const hasDistinctCoords = Boolean(originLoc && destLoc && !sameCoords);
+      const sameAddress =
+        rawOrigin.toLowerCase() === rawDestination.toLowerCase() &&
+        !hasDistinctPlaceIds &&
+        !hasDistinctCoords;
+
+      if (samePlaceId || sameCoords || sameAddress) {
+        details.destination = ['Destination must be different from the origin.'];
+      }
     }
 
     if (Object.keys(details).length > 0) {
@@ -441,6 +496,29 @@ async function createServer(): Promise<void> {
       return;
     }
 
+    const originWaypoint =
+      parsedOriginLoc.ok && parsedOriginLoc.value
+        ? {
+            location: {
+              latLng: {
+                latitude: parsedOriginLoc.value.lat,
+                longitude: parsedOriginLoc.value.lng,
+              },
+            },
+          }
+        : { address: rawOrigin };
+    const destinationWaypoint =
+      parsedDestinationLoc.ok && parsedDestinationLoc.value
+        ? {
+            location: {
+              latLng: {
+                latitude: parsedDestinationLoc.value.lat,
+                longitude: parsedDestinationLoc.value.lng,
+              },
+            },
+          }
+        : { address: rawDestination };
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), GOOGLE_ROUTES_TIMEOUT_MS);
 
@@ -455,8 +533,8 @@ async function createServer(): Promise<void> {
           'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
         },
         body: JSON.stringify({
-          origin: { address: rawOrigin },
-          destination: { address: rawDestination },
+          origin: originWaypoint,
+          destination: destinationWaypoint,
           travelMode: 'DRIVE',
           routingPreference: 'TRAFFIC_AWARE',
           computeAlternativeRoutes: true,

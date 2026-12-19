@@ -184,7 +184,30 @@ def _parse_google_error(status_code: int, raw_body: bytes) -> GoogleRoutesServic
     )
 
 
-def compute_routes(origin: str, destination: str) -> List[Dict[str, Any]]:
+def _build_waypoint(address: str, location: Dict[str, float] | None = None) -> Dict[str, Any]:
+    """Build a Google Routes API v2 waypoint using exact lat/lng when provided."""
+    if (
+        isinstance(location, dict)
+        and isinstance(location.get("lat"), (int, float))
+        and isinstance(location.get("lng"), (int, float))
+    ):
+        return {
+            "location": {
+                "latLng": {
+                    "latitude": float(location["lat"]),
+                    "longitude": float(location["lng"]),
+                }
+            }
+        }
+    return {"address": address.strip()}
+
+
+def compute_routes(
+    origin: str,
+    destination: str,
+    origin_location: Dict[str, float] | None = None,
+    destination_location: Dict[str, float] | None = None,
+) -> List[Dict[str, Any]]:
     """
     Request driving route alternatives from Google Routes API.
 
@@ -199,8 +222,8 @@ def compute_routes(origin: str, destination: str) -> List[Dict[str, Any]]:
         )
 
     payload = {
-        "origin": {"address": origin.strip()},
-        "destination": {"address": destination.strip()},
+        "origin": _build_waypoint(origin, origin_location),
+        "destination": _build_waypoint(destination, destination_location),
         "travelMode": "DRIVE",
         "routingPreference": "TRAFFIC_AWARE",
         "computeAlternativeRoutes": True,

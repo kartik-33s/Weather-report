@@ -17,10 +17,24 @@ function formatValidationDetails(details?: Record<string, string[]>): string | n
  */
 export async function fetchRouteAlternatives(request: RoutesRequest): Promise<RoutesFetchResult> {
   try {
-    const response = await apiClient.post<RoutesApiResponse>('/api/routes/', {
+    const payload: Record<string, unknown> = {
       origin: request.origin.trim(),
       destination: request.destination.trim(),
-    });
+    };
+    if (request.origin_location) {
+      payload.origin_location = request.origin_location;
+    }
+    if (request.destination_location) {
+      payload.destination_location = request.destination_location;
+    }
+    if (request.origin_place_id) {
+      payload.origin_place_id = request.origin_place_id;
+    }
+    if (request.destination_place_id) {
+      payload.destination_place_id = request.destination_place_id;
+    }
+
+    const response = await apiClient.post<RoutesApiResponse>('/api/routes/', payload);
 
     const data = response.data;
     const routes = Array.isArray(data?.routes) ? data.routes : [];

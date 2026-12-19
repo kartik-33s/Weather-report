@@ -28,7 +28,7 @@ import type {
   RouteRecommendationEvaluation,
 } from '@/src/types/recommendations';
 import type { CheckpointRiskResult, RouteRiskSummaryData } from '@/src/types/risk';
-import { getRouteColor, type RouteOption } from '@/src/types/routes';
+import { getRouteColor, type RouteOption, type SelectedPlace } from '@/src/types/routes';
 import type {
   CheckpointWeatherResult,
   ForecastCheckpointWeatherResult,
@@ -73,6 +73,10 @@ function parseLoadWeightLbs(rawValue: string): { value: number | null; error: st
 export function RoutePlannerPage() {
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
+  const [originPlace, setOriginPlace] = useState<SelectedPlace | null>(null);
+  const [destinationPlace, setDestinationPlace] = useState<SelectedPlace | null>(null);
+  const [originValidationError, setOriginValidationError] = useState<string | null>(null);
+  const [destinationValidationError, setDestinationValidationError] = useState<string | null>(null);
   const [routes, setRoutes] = useState<RouteOption[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>(DEFAULT_DRIVE_NOTICE);
@@ -739,6 +743,11 @@ export function RoutePlannerPage() {
   const handleSwap = () => {
     setOrigin(destination);
     setDestination(origin);
+    setOriginPlace(destinationPlace);
+    setDestinationPlace(originPlace);
+    setOriginValidationError(null);
+    setDestinationValidationError(null);
+    setErrorMessage(null);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -746,16 +755,38 @@ export function RoutePlannerPage() {
     const trimmedOrigin = origin.trim();
     const trimmedDestination = destination.trim();
 
+    let nextOriginError: string | null = null;
+    let nextDestinationError: string | null = null;
+
     if (!trimmedOrigin) {
-      setErrorMessage('Please enter an origin location.');
-      return;
+      nextOriginError = 'Please enter and select an origin location from the suggestions.';
+    } else if (!originPlace) {
+      nextOriginError = 'Please select a valid origin from the suggestions list.';
     }
+
     if (!trimmedDestination) {
-      setErrorMessage('Please enter a destination location.');
-      return;
+      nextDestinationError = 'Please enter and select a destination location from the suggestions.';
+    } else if (!destinationPlace) {
+      nextDestinationError = 'Please select a valid destination from the suggestions list.';
     }
-    if (trimmedOrigin.toLowerCase() === trimmedDestination.toLowerCase()) {
-      setErrorMessage('Destination must be different from the origin.');
+
+    if (!nextOriginError && !nextDestinationError && originPlace && destinationPlace) {
+      const samePlaceId =
+        Boolean(originPlace.place_id && destinationPlace.place_id) &&
+        originPlace.place_id === destinationPlace.place_id;
+      const sameCoords =
+        Math.abs(originPlace.latitude - destinationPlace.latitude) < 1e-6 &&
+        Math.abs(originPlace.longitude - destinationPlace.longitude) < 1e-6;
+      if (samePlaceId || sameCoords) {
+        nextDestinationError = 'Destination must be different from the origin.';
+      }
+    }
+
+    setOriginValidationError(nextOriginError);
+    setDestinationValidationError(nextDestinationError);
+
+    if (nextOriginError || nextDestinationError || !originPlace || !destinationPlace) {
+      setErrorMessage(null);
       return;
     }
 
@@ -781,8 +812,18 @@ export function RoutePlannerPage() {
     setHasSearched(true);
 
     const result = await fetchRouteAlternatives({
-      origin: trimmedOrigin,
-      destination: trimmedDestination,
+      origin: originPlace.formatted_address,
+      destination: destinationPlace.formatted_address,
+      origin_location: {
+        lat: originPlace.latitude,
+        lng: originPlace.longitude,
+      },
+      destination_location: {
+        lat: destinationPlace.latitude,
+        lng: destinationPlace.longitude,
+      },
+      origin_place_id: originPlace.place_id,
+      destination_place_id: destinationPlace.place_id,
     });
 
     setIsLoading(false);
@@ -889,10 +930,21 @@ export function RoutePlannerPage() {
           >
             <LocationInput
               label="Origin"
-              placeholder="e.g. Palampur, Himachal Pradesh, India"
+              placeholder="e.g. Delhi, India"
               value={origin}
+              selectedPlace={originPlace}
               markerLetter="A"
-              onChange={setOrigin}
+              onChange={(nextValue) => {
+                setOrigin(nextValue);
+                setOriginValidationError(null);
+                setErrorMessage(null);
+              }}
+              onSelectPlace={(place) => {
+                setOriginPlace(place);
+                setOriginValidationError(null);
+                setErrorMessage(null);
+              }}
+              validationError={originValidationError}
               enableAutocomplete={hasValidMapsKey}
               disabled={isLoading}
             />
@@ -913,8 +965,19 @@ export function RoutePlannerPage() {
               label="Destination"
               placeholder="e.g. Chandigarh, India"
               value={destination}
+              selectedPlace={destinationPlace}
               markerLetter="B"
-              onChange={setDestination}
+              onChange={(nextValue) => {
+                setDestination(nextValue);
+                setDestinationValidationError(null);
+                setErrorMessage(null);
+              }}
+              onSelectPlace={(place) => {
+                setDestinationPlace(place);
+                setDestinationValidationError(null);
+                setErrorMessage(null);
+              }}
+              validationError={destinationValidationError}
               enableAutocomplete={hasValidMapsKey}
               disabled={isLoading}
             />

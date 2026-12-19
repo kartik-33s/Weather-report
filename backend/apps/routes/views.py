@@ -34,9 +34,16 @@ class RoutesView(APIView):
 
         origin = request_serializer.validated_data["origin"]
         destination = request_serializer.validated_data["destination"]
+        origin_location = request_serializer.validated_data.get("origin_location")
+        destination_location = request_serializer.validated_data.get("destination_location")
 
         try:
-            routes = compute_routes(origin=origin, destination=destination)
+            routes = compute_routes(
+                origin=origin,
+                destination=destination,
+                origin_location=origin_location,
+                destination_location=destination_location,
+            )
         except GoogleRoutesServiceError as exc:
             return Response(
                 {
