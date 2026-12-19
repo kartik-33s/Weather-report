@@ -1302,6 +1302,351 @@ async function createServer(): Promise<void> {
   app.post('/api/risk/route', handleRouteRisk);
   app.post('/api/risk/route/', handleRouteRisk);
 
+  // Cloud preview handler for POST /api/recommendations/ (mirrors Django apps.recommendations.views.RecommendationsView).
+  const MIN_COVERAGE_PCT = 80.0;
+  const EXPOSURE_TOLERANCE_MI = 0.5;
+  const REC_CRITERIA = [
+    'no_travel_exposure',
+    'severe_risk_exposure',
+    'high_risk_exposure',
+    'average_assessed_risk',
+    'travel_duration',
+    'weather_data_coverage',
+  ];
+
+  interface RecEval {
+    route_id: string;
+    route_order: number;
+    distance_miles: number | null;
+    duration_seconds: number | null;
+    eligibility: 'eligible' | 'ineligible' | 'insufficient_weather_data' | 'invalid_route_data';
+    eligibility_reasons: string[];
+    comparison_note: string | null;
+    total_checkpoints: number;
+    assessed_checkpoints: number;
+    partial_checkpoints: number;
+    unavailable_checkpoints: number;
+    coverage_percentage: number;
+    coverage_raw: number;
+    low_count: number;
+    moderate_count: number;
+    high_count: number;
+    severe_count: number;
+    no_travel_count: number;
+    low_miles: number;
+    moderate_miles: number;
+    high_miles: number;
+    severe_miles: number;
+    no_travel_miles: number;
+    unavailable_miles: number;
+    average_assessed_risk: number | null;
+    highest_risk: string | null;
+    summary_label: string;
+    distance_text: string;
+    duration_text: string;
+  }
+
+  const fmtDurationDiff = (diffSec: number): string => {
+    const mins = Math.round(Math.abs(diffSec) / 60);
+    if (mins < 1) return 'virtually the same travel time';
+    if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'}`;
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    const hrLabel = hrs === 1 ? 'hr' : 'hrs';
+    return rem === 0 ? `${hrs} ${hrLabel}` : `${hrs} ${hrLabel} ${rem} min`;
+  };
+
+  const compareEvaluations = (a: RecEval, b: RecEval): number => {
+    const aNt = a.no_travel_count > 0 || a.no_travel_miles > 0 ? 1 : 0;
+    const bNt = b.no_travel_count > 0 || b.no_travel_miles > 0 ? 1 : 0;
+    if (aNt !== bNt) return aNt - bNt;
+    if (a.no_travel_miles !== b.no_travel_miles) return a.no_travel_miles - b.no_travel_miles;
+    if (a.severe_miles !== b.severe_miles) return a.severe_miles - b.severe_miles;
+    if (a.high_miles !== b.high_miles) return a.high_miles - b.high_miles;
+    const aAvg = a.average_assessed_risk ?? Number.POSITIVE_INFINITY;
+    const bAvg = b.average_assessed_risk ?? Number.POSITIVE_INFINITY;
+    if (aAvg !== bAvg) return aAvg - bAvg;
+    const aDur = a.duration_seconds ?? Number.POSITIVE_INFINITY;
+    const bDur = b.duration_seconds ?? Number.POSITIVE_INFINITY;
+    if (aDur !== bDur) return aDur - bDur;
+    if (a.coverage_raw !== b.coverage_raw) return b.coverage_raw - a.coverage_raw;
+    if (a.route_order !== b.route_order) return a.route_order - b.route_order;
+    return a.route_id.localeCompare(b.route_id);
+  };
+
+  const getDecidingCriterion = (w: RecEval, o: RecEval): string => {
+    const wNt = w.no_travel_count > 0 || w.no_travel_miles > 0 ? 1 : 0;
+    const oNt = o.no_travel_count > 0 || o.no_travel_miles > 0 ? 1 : 0;
+    if (wNt !== oNt || Math.abs(w.no_travel_miles - o.no_travel_miles) > 1e-9) return 'no_travel_exposure';
+    if (Math.abs(w.severe_miles - o.severe_miles) > 1e-9) return 'severe_risk_exposure';
+    if (Math.abs(w.high_miles - o.high_miles) > 1e-9) return 'high_risk_exposure';
+    if (Math.abs((w.average_assessed_risk ?? Infinity) - (o.average_assessed_risk ?? Infinity)) > 1e-9) return 'average_assessed_risk';
+    if (Math.abs((w.duration_seconds ?? Infinity) - (o.duration_seconds ?? Infinity)) > 1e-9) return 'travel_duration';
+    if (Math.abs(w.coverage_raw - o.coverage_raw) > 1e-9) return 'weather_data_coverage';
+    return 'route_order_tiebreak';
+  };
+
+  const handleRecommendations = (req: Request, res: Response): void => {
+    const rawRoutes = Array.isArray(req.body?.routes) ? (req.body.routes as Array<Record<string, unknown>>) : null;
+    if (!rawRoutes || rawRoutes.length === 0 || rawRoutes.length > 10) {
+      res.status(400).json({ success: false, error: 'Invalid route recommendation request. Provide 1–10 routes.', routes: [] });
+      return;
+    }
+
+    const seenIds = new Set<string>();
+    const evaluations: RecEval[] = [];
+    let validSummaryCount = 0;
+
+    for (let i = 0; i < rawRoutes.length; i += 1) {
+      const r = rawRoutes[i];
+      if (!r || typeof r !== 'object') {
+        res.status(400).json({ success: false, error: 'Each route must be an object.', routes: [] });
+        return;
+      }
+      const routeId = typeof r.route_id === 'string' ? r.route_id.trim() : '';
+      const routeOrder = typeof r.route_order === 'number' && Number.isInteger(r.route_order) && r.route_order >= 1 ? r.route_order : i + 1;
+      const dist = typeof r.distance_miles === 'number' && Number.isFinite(r.distance_miles) ? r.distance_miles : NaN;
+      const dur = typeof r.duration_seconds === 'number' && Number.isFinite(r.duration_seconds) ? r.duration_seconds : NaN;
+      if (!routeId || seenIds.has(routeId) || !Number.isFinite(dist) || dist <= 0 || !Number.isFinite(dur) || dur <= 0 || typeof r.distance_miles === 'boolean' || typeof r.duration_seconds === 'boolean') {
+        res.status(400).json({ success: false, error: 'Invalid or duplicate route fields supplied.', routes: [] });
+        return;
+      }
+      seenIds.add(routeId);
+
+      const summaryLabel = typeof r.summary_label === 'string' ? r.summary_label.trim() : '';
+      const distanceText = typeof r.distance_text === 'string' ? r.distance_text.trim() : '';
+      const durationText = typeof r.duration_text === 'string' ? r.duration_text.trim() : '';
+      const rs = r.risk_summary && typeof r.risk_summary === 'object' ? (r.risk_summary as Record<string, unknown>) : null;
+
+      if (!rs) {
+        evaluations.push({
+          route_id: routeId,
+          route_order: routeOrder,
+          distance_miles: roundTo(dist, 2),
+          duration_seconds: Math.round(dur),
+          eligibility: 'invalid_route_data',
+          eligibility_reasons: ['Phase 5 weather risk summary is unavailable for this route.'],
+          comparison_note: null,
+          total_checkpoints: 0,
+          assessed_checkpoints: 0,
+          partial_checkpoints: 0,
+          unavailable_checkpoints: 0,
+          coverage_percentage: 0,
+          coverage_raw: 0,
+          low_count: 0,
+          moderate_count: 0,
+          high_count: 0,
+          severe_count: 0,
+          no_travel_count: 0,
+          low_miles: 0,
+          moderate_miles: 0,
+          high_miles: 0,
+          severe_miles: 0,
+          no_travel_miles: 0,
+          unavailable_miles: 0,
+          average_assessed_risk: null,
+          highest_risk: null,
+          summary_label: summaryLabel,
+          distance_text: distanceText,
+          duration_text: durationText,
+        });
+        continue;
+      }
+
+      const num = (v: unknown, def?: number): number => {
+        if (v === undefined && def !== undefined) return def;
+        return typeof v === 'number' && Number.isFinite(v) ? v : NaN;
+      };
+      const totalCp = num(rs.total_checkpoints);
+      const assessedCp = num(rs.assessed_checkpoints);
+      const partialCp = num(rs.partial_checkpoints, 0);
+      const unavailCp = num(rs.unavailable_checkpoints);
+      const lowC = num(rs.low, 0);
+      const modC = num(rs.moderate, 0);
+      const highC = num(rs.high, 0);
+      const sevC = num(rs.severe, 0);
+      const ntC = num(rs.no_travel, 0);
+
+      if (
+        ![totalCp, assessedCp, partialCp, unavailCp, lowC, modC, highC, sevC, ntC].every((v) => Number.isInteger(v) && v >= 0) ||
+        totalCp <= 0 ||
+        assessedCp + unavailCp !== totalCp ||
+        partialCp > assessedCp ||
+        lowC + modC + highC + sevC + ntC !== assessedCp
+      ) {
+        res.status(400).json({ success: false, error: `Invalid checkpoint counts for route '${routeId}'.`, routes: [] });
+        return;
+      }
+
+      const nested = rs.distance_exposure_miles && typeof rs.distance_exposure_miles === 'object' ? (rs.distance_exposure_miles as Record<string, unknown>) : null;
+      const lowMi = num(nested ? nested.low : rs.low_miles, 0);
+      const modMi = num(nested ? nested.moderate : rs.moderate_miles, 0);
+      const highMi = num(nested ? nested.high : rs.high_miles, 0);
+      const sevMi = num(nested ? nested.severe : rs.severe_miles, 0);
+      const ntMi = num(nested ? nested.no_travel : rs.no_travel_miles, 0);
+      const unavailMi = num(nested ? nested.unavailable : rs.unavailable_miles, 0);
+      if (![lowMi, modMi, highMi, sevMi, ntMi, unavailMi].every((v) => Number.isFinite(v) && v >= 0)) {
+        res.status(400).json({ success: false, error: `Invalid exposure distances for route '${routeId}'.`, routes: [] });
+        return;
+      }
+      const expSum = lowMi + modMi + highMi + sevMi + ntMi + unavailMi;
+      if (Math.abs(expSum - dist) > EXPOSURE_TOLERANCE_MI) {
+        res.status(400).json({
+          success: false,
+          error: `Risk exposure distance sum (${expSum.toFixed(2)} mi) does not match route distance (${dist.toFixed(2)} mi).`,
+          routes: [],
+        });
+        return;
+      }
+
+      validSummaryCount += 1;
+      const covRaw = (assessedCp / totalCp) * 100;
+      const assessedMiles = lowMi + modMi + highMi + sevMi + ntMi;
+      const avgRisk = assessedMiles > 0 ? (lowMi + 2 * modMi + 3 * highMi + 4 * sevMi + 5 * ntMi) / assessedMiles : null;
+      const highest =
+        typeof rs.highest_risk === 'string' && ['low', 'moderate', 'high', 'severe', 'no_travel'].includes(rs.highest_risk)
+          ? rs.highest_risk
+          : ntC > 0 ? 'no_travel' : sevC > 0 ? 'severe' : highC > 0 ? 'high' : modC > 0 ? 'moderate' : lowC > 0 ? 'low' : null;
+
+      let eligibility: RecEval['eligibility'] = 'eligible';
+      const reasons: string[] = [];
+      if (assessedCp === 0) {
+        eligibility = 'insufficient_weather_data';
+        reasons.push('Zero checkpoints have assessed weather data; route cannot be verified as safe.');
+      } else if (covRaw < MIN_COVERAGE_PCT) {
+        eligibility = 'insufficient_weather_data';
+        reasons.push(`Weather-data coverage is ${covRaw.toFixed(2)}%, below the required 80% threshold.`);
+      } else if (ntC > 0 || ntMi > 0) {
+        eligibility = 'ineligible';
+        reasons.push(`Contains ${ntC} No Travel checkpoint(s) (${ntMi.toFixed(2)} mi estimated exposure).`);
+      } else if (partialCp > 0) {
+        reasons.push(`Meets 80% coverage threshold with ${partialCp} partial checkpoint(s).`);
+      }
+
+      evaluations.push({
+        route_id: routeId,
+        route_order: routeOrder,
+        distance_miles: roundTo(dist, 2),
+        duration_seconds: Math.round(dur),
+        eligibility,
+        eligibility_reasons: reasons,
+        comparison_note: null,
+        total_checkpoints: totalCp,
+        assessed_checkpoints: assessedCp,
+        partial_checkpoints: partialCp,
+        unavailable_checkpoints: unavailCp,
+        coverage_percentage: roundTo(covRaw, 2),
+        coverage_raw: covRaw,
+        low_count: lowC,
+        moderate_count: modC,
+        high_count: highC,
+        severe_count: sevC,
+        no_travel_count: ntC,
+        low_miles: roundTo(lowMi, 2),
+        moderate_miles: roundTo(modMi, 2),
+        high_miles: roundTo(highMi, 2),
+        severe_miles: roundTo(sevMi, 2),
+        no_travel_miles: roundTo(ntMi, 2),
+        unavailable_miles: roundTo(unavailMi, 2),
+        average_assessed_risk: avgRisk !== null ? roundTo(avgRisk, 4) : null,
+        highest_risk: highest,
+        summary_label: summaryLabel,
+        distance_text: distanceText,
+        duration_text: durationText,
+      });
+    }
+
+    if (validSummaryCount === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'All route risk assessments failed or are missing. Cannot generate a recommendation.',
+        routes: [],
+      });
+      return;
+    }
+
+    const eligible = evaluations.filter((e) => e.eligibility === 'eligible').sort(compareEvaluations);
+    const ineligible = evaluations.filter((e) => e.eligibility === 'ineligible').sort(compareEvaluations);
+    const insufficient = evaluations.filter((e) => e.eligibility === 'insufficient_weather_data');
+
+    let status: 'recommended' | 'no_safe_route' | 'insufficient_weather_data' | 'invalid_route_data';
+    let winner: RecEval | null = null;
+    let infoAlt: RecEval | null = null;
+    let deciding: string | null = null;
+    let explanation = '';
+
+    const nonSelectReason = (w: RecEval, o: RecEval): string => {
+      const c = getDecidingCriterion(w, o);
+      if (c === 'no_travel_exposure') return `Contains ${o.no_travel_count} No Travel checkpoint(s) (${o.no_travel_miles.toFixed(1)} mi exposure), whereas Route ${w.route_order} has ${w.no_travel_miles.toFixed(1)} mi.`;
+      if (c === 'severe_risk_exposure') return `Severe-risk exposure is greater (${o.severe_miles.toFixed(1)} mi vs ${w.severe_miles.toFixed(1)} mi on Route ${w.route_order}).`;
+      if (c === 'high_risk_exposure') return `High-risk exposure is greater (${o.high_miles.toFixed(1)} mi vs ${w.high_miles.toFixed(1)} mi on Route ${w.route_order}).`;
+      if (c === 'average_assessed_risk') return `Average assessed risk is higher (${o.average_assessed_risk?.toFixed(2) ?? 'N/A'} vs ${w.average_assessed_risk?.toFixed(2) ?? 'N/A'} on Route ${w.route_order}).`;
+      if (c === 'travel_duration') return `Equal weather-risk profile, but estimated travel time is ${fmtDurationDiff((o.duration_seconds ?? 0) - (w.duration_seconds ?? 0))} longer.`;
+      if (c === 'weather_data_coverage') return `Equal risk and duration, but weather coverage is lower (${o.coverage_percentage.toFixed(1)}% vs ${w.coverage_percentage.toFixed(1)}%).`;
+      return `Tied with Route ${w.route_order} on all risk, duration, and coverage criteria; resolved deterministically by route order.`;
+    };
+
+    if (eligible.length > 0) {
+      status = 'recommended';
+      winner = eligible[0];
+      deciding = eligible.length > 1 ? getDecidingCriterion(eligible[0], eligible[1]) : 'only_eligible_route';
+      for (const ev of evaluations) {
+        if (ev.route_id === winner.route_id) continue;
+        ev.comparison_note = ev.eligibility === 'eligible' ? nonSelectReason(winner, ev) : (ev.eligibility_reasons[0] ?? null);
+      }
+      explanation =
+        winner.severe_miles === 0 && winner.no_travel_miles === 0
+          ? `Route ${winner.route_order} is recommended because it has zero No Travel exposure and zero Severe-risk exposure.`
+          : `Route ${winner.route_order} is recommended because it has zero No Travel exposure and the lowest Severe-risk exposure (${winner.severe_miles.toFixed(1)} mi) among eligible routes.`;
+      const faster = eligible.slice(1).filter((e) => (e.duration_seconds ?? Infinity) < (winner!.duration_seconds ?? Infinity)).sort((a, b) => (a.duration_seconds ?? 0) - (b.duration_seconds ?? 0))[0];
+      if (faster && winner.duration_seconds !== null && faster.duration_seconds !== null) {
+        explanation += ` Although it takes ${fmtDurationDiff(winner.duration_seconds - faster.duration_seconds)} longer than Route ${faster.route_order}, it offers a safer overall weather-risk profile.`;
+      }
+      explanation +=
+        winner.coverage_percentage < 100 || winner.partial_checkpoints > 0
+          ? ` Weather-data coverage is ${winner.coverage_percentage.toFixed(1)}%${winner.partial_checkpoints > 0 ? ` (${winner.partial_checkpoints} partial checkpoint(s))` : ''}; unavailable data is not treated as Low risk.`
+          : ' Weather-data coverage is complete (100%).';
+    } else if (ineligible.length > 0) {
+      status = 'no_safe_route';
+      infoAlt = ineligible[0];
+      deciding = ineligible.length > 1 ? getDecidingCriterion(ineligible[0], ineligible[1]) : 'no_travel_exposure';
+      for (const ev of evaluations) {
+        if (ev.route_id === infoAlt.route_id) {
+          ev.comparison_note = 'Lowest-risk available alternative among routes with No Travel exposure (informational only — NOT safe).';
+        } else if (ev.eligibility === 'ineligible') {
+          ev.comparison_note = nonSelectReason(infoAlt, ev);
+        } else {
+          ev.comparison_note = ev.eligibility_reasons[0] ?? null;
+        }
+      }
+      explanation = `No route qualifies for a safe recommendation because all routes with sufficient weather coverage contain No Travel exposure. Route ${infoAlt.route_order} is shown solely as an informational alternative (NOT a safe recommendation) with ${infoAlt.no_travel_miles.toFixed(1)} mi No Travel exposure and ${infoAlt.severe_miles.toFixed(1)} mi Severe exposure.`;
+    } else if (insufficient.length > 0) {
+      status = 'insufficient_weather_data';
+      deciding = 'weather_data_coverage';
+      for (const ev of evaluations) ev.comparison_note = ev.eligibility_reasons[0] ?? null;
+      explanation = 'No route can be recommended as verified safe because no route meets the minimum 80% weather-data coverage threshold. Check arrival times, forecast horizon, or weather service availability.';
+    } else {
+      status = 'invalid_route_data';
+      explanation = 'Unable to generate a route recommendation because all submitted routes have invalid or unavailable risk summaries.';
+    }
+
+    res.status(200).json({
+      success: true,
+      recommendation_status: status,
+      recommended_route_id: winner?.route_id ?? null,
+      informational_alternative_route_id: infoAlt?.route_id ?? null,
+      deciding_criterion: deciding,
+      min_coverage_threshold_percent: MIN_COVERAGE_PCT,
+      comparison_criteria: REC_CRITERIA,
+      routes: evaluations.map(({ coverage_raw: _ignored, ...rest }) => rest),
+      explanation,
+      disclaimer: 'Recommendations are deterministic decision support based on forecast weather and reported route estimates; they are not a guarantee of road safety.',
+    });
+  };
+
+  app.post('/api/recommendations', handleRecommendations);
+  app.post('/api/recommendations/', handleRecommendations);
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {

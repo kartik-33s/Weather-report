@@ -58,6 +58,7 @@ LOCAL_APPS = [
     "apps.checkpoints.apps.CheckpointsConfig",
     "apps.weather.apps.WeatherConfig",
     "apps.risk_engine.apps.RiskEngineConfig",
+    "apps.recommendations.apps.RecommendationsConfig",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

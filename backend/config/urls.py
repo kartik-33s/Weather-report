@@ -10,4 +10,5 @@ urlpatterns = [
     path("api/", include("apps.checkpoints.urls")),
     path("api/", include("apps.weather.urls")),
     path("api/", include("apps.risk_engine.urls")),
+    path("api/", include("apps.recommendations.urls")),
 ]

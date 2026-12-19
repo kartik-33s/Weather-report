@@ -12,6 +12,7 @@ import type { CheckpointItem } from '@/types/checkpoints';
 interface RouteMapProps {
   routes: RouteOption[];
   selectedRouteId: string | null;
+  recommendedRouteId?: string | null;
   checkpoints: CheckpointItem[];
   selectedCheckpointId: string | null;
   onSelectRoute: (routeId: string) => void;
@@ -24,12 +25,14 @@ const DEFAULT_ZOOM = 7;
 interface RoutePolylinesLayerProps {
   routes: RouteOption[];
   selectedRouteId: string | null;
+  recommendedRouteId: string | null;
   onSelectRoute: (routeId: string) => void;
 }
 
 function RoutePolylinesLayer({
   routes,
   selectedRouteId,
+  recommendedRouteId,
   onSelectRoute,
 }: RoutePolylinesLayerProps) {
   const map = useMap();
@@ -67,14 +70,15 @@ function RoutePolylinesLayer({
       }
 
       const isSelected = route.route_id === selectedRouteId;
+      const isRecommended = Boolean(recommendedRouteId && route.route_id === recommendedRouteId);
       const polyline = new google.maps.Polyline({
         path,
         map,
         geodesic: true,
-        strokeColor: getRouteColor(index),
-        strokeOpacity: isSelected ? 0.95 : 0.4,
-        strokeWeight: isSelected ? 6 : 4,
-        zIndex: isSelected ? 10 : 1,
+        strokeColor: isRecommended ? '#047857' : getRouteColor(index),
+        strokeOpacity: isSelected ? 0.95 : isRecommended ? 0.78 : 0.4,
+        strokeWeight: isSelected ? 6 : isRecommended ? 5 : 4,
+        zIndex: isSelected ? 12 : isRecommended ? 8 : 1,
         clickable: true,
       });
 
@@ -102,7 +106,7 @@ function RoutePolylinesLayer({
       polylinesRef.current.forEach((line) => line.setMap(null));
       polylinesRef.current = [];
     };
-  }, [geometryLib, map, routes, selectedRouteId]);
+  }, [geometryLib, map, recommendedRouteId, routes, selectedRouteId]);
 
   return null;
 }
@@ -110,6 +114,7 @@ function RoutePolylinesLayer({
 export function RouteMap({
   routes,
   selectedRouteId,
+  recommendedRouteId = null,
   checkpoints,
   selectedCheckpointId,
   onSelectRoute,
@@ -142,6 +147,7 @@ export function RouteMap({
         <RoutePolylinesLayer
           routes={routes}
           selectedRouteId={selectedRoute?.route_id ?? null}
+          recommendedRouteId={recommendedRouteId}
           onSelectRoute={onSelectRoute}
         />
 

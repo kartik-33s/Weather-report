@@ -1,8 +1,8 @@
-# Weather-Aware Truck Routing — Phase 5: Weather Risk Assessment Engine
+# Weather-Aware Truck Routing — Phase 6: Intelligent Route Recommendation Engine
 
 A production-oriented full-stack application built with **React + TypeScript + Vite**, **Django 5.2 + Django REST Framework**, **SQLite** (no PostgreSQL server or Docker required), **Google Maps Platform** (Maps JavaScript API, Places API New, and Routes API), and **WeatherAPI.com** (`forecast.json`).
 
-Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Phase 5 adds an independent, explainable weather risk assessment engine (`POST /api/risk/route/`) evaluating wind, rain, snow, and truck load-weight rules across all routes with midpoint distance-exposure summaries. Route ranking, recommendations, and heatmaps remain deferred to later phases.
+Phase 1 provides the modular project architecture, real SQLite connectivity checks, automated health tests, and system health dashboard. Phase 2 adds server-side route computation (`POST /api/routes/`) returning up to three alternative routes and an interactive Route Planner map. Phase 3 adds Haversine-based route checkpoint generation (`POST /api/checkpoints/generate/`) at 10, 25, or 50 mile intervals with offset-preserving proportional ETA estimation. Phase 4 adds arrival-time weather retrieval (`POST /api/weather/route/`), coordinate-grid caching, checkpoint weather details, and non-risk route weather summaries. Phase 5 adds an independent, explainable weather risk assessment engine (`POST /api/risk/route/`) evaluating wind, rain, snow, and truck load-weight rules across all routes with midpoint distance-exposure summaries. Phase 6 adds a deterministic, rule-based route recommendation engine (`POST /api/recommendations/`) comparing all alternative routes strictly on Phase 5 risk summaries, enforcing an 80% weather-coverage threshold, never recommending a route with `No Travel` exposure as safe, and explaining why each route won or did not. Weather heatmaps, forecast sliders, and live traffic prediction remain deferred.
 
 ---
 
@@ -65,17 +65,30 @@ weather-truck-routing/
 │   │   │   ├── serializers.py
 │   │   │   ├── urls.py
 │   │   │   └── views.py
-│   │   └── risk_engine/
+│   │   ├── risk_engine/
+│   │   │   ├── services/
+│   │   │   │   ├── risk_calculator.py        # Centralized thresholds & hazard classifiers
+│   │   │   │   ├── load_risk_rules.py        # Isolated truck load-weight wind rules
+│   │   │   │   └── route_risk_analyzer.py    # Checkpoint risk, summaries, distance exposure
+│   │   │   ├── tests/
+│   │   │   │   ├── test_risk_calculator.py
+│   │   │   │   ├── test_load_risk_rules.py
+│   │   │   │   └── test_route_risk_analyzer.py
+│   │   │   ├── apps.py
+│   │   │   ├── models.py
+│   │   │   ├── serializers.py
+│   │   │   ├── urls.py
+│   │   │   └── views.py
+│   │   └── recommendations/
 │   │       ├── services/
-│   │       │   ├── risk_calculator.py        # Centralized thresholds & hazard classifiers
-│   │       │   ├── load_risk_rules.py        # Isolated truck load-weight wind rules
-│   │       │   └── route_risk_analyzer.py    # Checkpoint risk, summaries, distance exposure
+│   │       │   ├── route_comparator.py           # Eligibility, 80% coverage, lexicographic key
+│   │       │   ├── recommendation_explainer.py   # Deterministic rule-based explanations
+│   │       │   └── recommendation_engine.py      # Recommendation orchestration & statuses
 │   │       ├── tests/
-│   │       │   ├── test_risk_calculator.py
-│   │       │   ├── test_load_risk_rules.py
-│   │       │   └── test_route_risk_analyzer.py
+│   │       │   ├── test_route_comparator.py
+│   │       │   ├── test_recommendation_engine.py
+│   │       │   └── test_recommendation_api.py
 │   │       ├── apps.py
-│   │       ├── models.py
 │   │       ├── serializers.py
 │   │       ├── urls.py
 │   │       └── views.py
@@ -202,6 +215,10 @@ To reset the local development database completely, stop Django, delete `backend
 | Django Backend API | `http://localhost:8000` |
 | Health Check Endpoint | `http://127.0.0.1:8000/api/health/` |
 | Route Computation Endpoint | `http://127.0.0.1:8000/api/routes/` |
+| Checkpoint Generation Endpoint | `http://127.0.0.1:8000/api/checkpoints/generate/` |
+| Weather Retrieval Endpoint | `http://127.0.0.1:8000/api/weather/route/` |
+| Risk Assessment Endpoint | `http://127.0.0.1:8000/api/risk/route/` |
+| Route Recommendation Endpoint | `http://127.0.0.1:8000/api/recommendations/` |
 | SQLite Database File | `backend/db.sqlite3` |
 
 ---
@@ -551,6 +568,128 @@ python manage.py test apps.risk_engine
 python manage.py test
 ```
 
+### `POST /api/recommendations/` (Phase 6 — Intelligent Route Recommendation Engine)
+
+Deterministically compares all alternative routes from Phase 5 without calling external APIs or AI/LLM models. Preserves every route in the response so users can inspect eligible, ineligible, insufficient-data, and failed routes side by side.
+
+#### Eligibility Rules & Coverage Threshold
+
+- **Minimum weather coverage:** `80.0%` (`assessed_checkpoints / total_checkpoints * 100`).
+- `invalid_route_data`: Missing/failed `risk_summary`, zero checkpoints, invalid distance/duration, or inconsistent exposure totals (outside `0.5 mi` tolerance of `distance_miles`).
+- `insufficient_weather_data`: Coverage `< 80.0%` (including `0%`). Never recommended as safe.
+- `ineligible`: Meets coverage, but contains **any** `No Travel` exposure (`no_travel > 0` or `no_travel_miles > 0`). Never recommended as safe.
+- `eligible`: Valid route data, `>= 80.0%` weather coverage, and **zero** `No Travel` exposure.
+
+#### Strict Lexicographic Comparison Priority
+
+Among eligible routes (and when selecting an informational-only least-risk alternative for `no_safe_route`):
+
+1. Lower `No Travel` exposure miles
+2. Lower `Severe` exposure miles
+3. Lower `High` exposure miles
+4. Lower `average_assessed_risk` across assessed miles only (`Low=1`, `Moderate=2`, `High=3`, `Severe=4`, `No Travel=5`; unavailable miles excluded so missing weather never improves a route's score)
+5. Shorter `duration_seconds`
+6. Higher weather `coverage_percentage`
+7. Deterministic tie-break (`route_order`, then `route_id`)
+
+#### Recommendation Statuses
+
+| Status | Meaning | `recommended_route_id` | `informational_alternative_route_id` |
+| --- | --- | --- | --- |
+| `recommended` | At least one eligible route exists | Winning route ID | `null` |
+| `no_safe_route` | Zero safe routes, at least one route meets `>=80%` coverage with `No Travel` | `null` | Least-risk `No Travel` route (**not safe**) |
+| `insufficient_weather_data` | No route meets `>=80%` coverage | `null` | `null` |
+| `invalid_route_data` | All supplied routes are invalid (note: if all routes have `risk_summary: null`, returns HTTP `400`) | `null` | `null` |
+
+#### Example Request
+
+```json
+{
+  "routes": [
+    {
+      "route_id": "route_1",
+      "route_order": 1,
+      "distance_miles": 100.0,
+      "duration_seconds": 7200,
+      "summary_label": "NH 154",
+      "distance_text": "161 km",
+      "duration_text": "2 hrs",
+      "risk_summary": {
+        "total_checkpoints": 5,
+        "assessed_checkpoints": 5,
+        "partial_checkpoints": 0,
+        "unavailable_checkpoints": 0,
+        "low": 2,
+        "moderate": 2,
+        "high": 1,
+        "severe": 0,
+        "no_travel": 0,
+        "highest_risk": "high",
+        "distance_exposure_miles": { "low": 40.0, "moderate": 40.0, "high": 20.0, "severe": 0.0, "no_travel": 0.0, "unavailable": 0.0 },
+        "total_distance_miles": 100.0
+      }
+    },
+    {
+      "route_id": "route_2",
+      "route_order": 2,
+      "distance_miles": 105.0,
+      "duration_seconds": 8100,
+      "summary_label": "NH 503",
+      "distance_text": "169 km",
+      "duration_text": "2 hrs 15 mins",
+      "risk_summary": {
+        "total_checkpoints": 5,
+        "assessed_checkpoints": 5,
+        "partial_checkpoints": 0,
+        "unavailable_checkpoints": 0,
+        "low": 5,
+        "moderate": 0,
+        "high": 0,
+        "severe": 0,
+        "no_travel": 0,
+        "highest_risk": "low",
+        "distance_exposure_miles": { "low": 105.0, "moderate": 0.0, "high": 0.0, "severe": 0.0, "no_travel": 0.0, "unavailable": 0.0 },
+        "total_distance_miles": 105.0
+      }
+    }
+  ]
+}
+```
+
+#### Example Response — `HTTP 200 OK`
+
+```json
+{
+  "success": true,
+  "recommendation_status": "recommended",
+  "recommended_route_id": "route_2",
+  "informational_alternative_route_id": null,
+  "deciding_criterion": "high_risk_exposure",
+  "min_coverage_threshold_percent": 80.0,
+  "routes": [
+    { "route_id": "route_1", "eligibility": "eligible", "average_assessed_risk": 1.8 },
+    { "route_id": "route_2", "eligibility": "eligible", "average_assessed_risk": 1.0 }
+  ],
+  "explanation": "Route 2 is recommended because it has lower High-risk exposure (0.0 vs 20.0 mi) despite adding 15 min of estimated travel time compared with Route 1.",
+  "disclaimer": "Recommendations are deterministic decision support and not a guarantee of road safety."
+}
+```
+
+#### Failed Route Handling
+
+If a subset of routes fails Phase 5 risk assessment (`risk_summary: null`), the frontend still sends all routes so failed routes appear as `invalid_route_data` while valid routes are compared normally. If all routes fail Phase 5 risk assessment, the frontend displays an explicit error without calling `POST /api/recommendations/`, and the API itself rejects requests where every route has `risk_summary: null` with HTTP `400`.
+
+#### Running Phase 6 Tests
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test apps.recommendations
+python manage.py test
+```
+
 ---
 
 ## Troubleshooting
@@ -566,14 +705,16 @@ python manage.py test
 | `POST /api/weather/route/` returns `503` | Missing `WEATHERAPI_KEY` on server | Set `WEATHERAPI_KEY` in `backend/.env` and restart Django. |
 | Checkpoints show `forecast_unavailable` | Arrival time outside forecast horizon or plan limit | WeatherAPI free tier supports ~3 days hourly (`forecast.json` max 14 days on paid plans); past dates and 14–300 day `future.json` (Pro+) are not substituted with current weather. |
 | `POST /api/risk/route/` returns `400` | Invalid or missing `load_weight_lbs` / checkpoint data | Supply a positive numeric `load_weight_lbs` and 1–200 unique checkpoints. |
+| `POST /api/recommendations/` returns `400` | Duplicate `route_id`, negative values, exposure mismatch (`>0.5 mi`), or all routes have `risk_summary: null` | Ensure unique route IDs, non-negative metrics, consistent Phase 5 exposure totals, and at least one assessed route summary. |
 | Autocomplete dropdown stays empty | `Places API (New)` disabled on browser key | Enable **Places API (New)** on `VITE_GOOGLE_MAPS_API_KEY` or type locations manually. |
 
 ---
 
-## Phase 5 Scope & Known Limitations
+## Phase 6 Scope & Known Limitations
 
-- **Active in Phase 5:** Independent wind/rain/snow risk classification, isolated truck load-weight wind rules, checkpoint and route risk summaries, partial/unavailable handling, midpoint estimated distance-exposure breakdown, required `Truck Load Weight (lbs)` input, and risk legend.
-- **Forecast Horizon Limitation:** WeatherAPI `forecast.json` covers up to 14 days (typically ~3 days on free plans). Out-of-range checkpoints remain `unavailable` in the risk engine and are never treated as `Low` risk.
+- **Active in Phase 6:** Deterministic multi-route comparison, eligibility classification, strict lexicographic risk-first priority, 80% minimum weather coverage threshold, `No Travel` safety exclusion with informational least-risk fallback, rule-based explanations, recommended route banner, comparison matrix, route card badges, and emerald map highlight strictly for verified safe recommendations.
+- **Decision-Support Disclaimer:** Recommendations are deterministic decision support and not a guarantee of road safety. Drivers remain responsible for verifying official advisories, closures, and real-time road conditions.
+- **Forecast Horizon Limitation:** WeatherAPI `forecast.json` covers up to 14 days (typically ~3 days on free plans). Out-of-range checkpoints remain `unavailable` in Phase 5 and lower Phase 6 weather coverage; routes below `80%` coverage are never recommended as safe.
 - **ETA & Exposure Approximation:** Checkpoint arrival times use proportional interpolation, and distance-exposure values use midpoint segments derived from actual checkpoint distances.
 - **Known Limitation (`DRIVE` Mode):** Google Routes API `DRIVE` mode computes standard passenger-vehicle routes and **does not validate commercial truck height, width, weight, axle, bridge clearance, or hazmat road restrictions**.
-- **Deferred to Phase 6+:** Automatic best-route selection, route ranking, alternative route recommendations, weather heatmaps, 0–48-hour forecast sliders, and traffic prediction.
+- **Deferred Beyond Phase 6:** Weather heatmaps, 0–48-hour forecast sliders, live traffic prediction, commercial truck restriction validation, automatic rerouting, and external AI/LLM recommendations.

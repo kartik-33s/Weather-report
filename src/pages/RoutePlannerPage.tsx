@@ -3,10 +3,14 @@ import { APIProvider } from '@vis.gl/react-google-maps';
 import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon, Truck } from 'lucide-react';
 import { CheckpointDetailsPanel } from '@/src/components/CheckpointDetailsPanel';
 import { LocationInput } from '@/src/components/LocationInput';
+import { RecommendationExplanation } from '@/src/components/RecommendationExplanation';
+import { RecommendedRouteBanner } from '@/src/components/RecommendedRouteBanner';
 import { RISK_LEGEND_ITEMS } from '@/src/components/RiskLevelBadge';
 import { RouteCard } from '@/src/components/RouteCard';
+import { RouteComparisonTable } from '@/src/components/RouteComparisonTable';
 import { RouteMap } from '@/src/components/RouteMap';
 import { generateCheckpoints } from '@/src/services/checkpointsService';
+import { fetchRouteRecommendation } from '@/src/services/recommendationService';
 import { fetchRouteRisk } from '@/src/services/riskService';
 import { fetchRouteAlternatives } from '@/src/services/routesService';
 import { fetchRouteWeather } from '@/src/services/weatherService';
@@ -17,6 +21,11 @@ import {
   type CheckpointItem,
   type RouteCheckpoints,
 } from '@/src/types/checkpoints';
+import type {
+  RecommendationData,
+  RecommendationRouteInput,
+  RouteRecommendationEvaluation,
+} from '@/src/types/recommendations';
 import type { CheckpointRiskResult, RouteRiskSummaryData } from '@/src/types/risk';
 import { getRouteColor, type RouteOption } from '@/src/types/routes';
 import type {
@@ -104,7 +113,97 @@ export function RoutePlannerPage() {
   const latestWeatherByCpRef = useRef<Record<string, CheckpointWeatherResult>>({});
   const latestWeatherErrRef = useRef<Record<string, { status: WeatherAvailabilityStatus; message: string }>>({});
 
+  // Phase 6 deterministic route recommendation state
+  const [recommendation, setRecommendation] = useState<RecommendationData | null>(null);
+  const [isLoadingRecommendation, setIsLoadingRecommendation] = useState(false);
+  const [recommendationError, setRecommendationError] = useState<string | null>(null);
+  const recommendationCounterRef = useRef(0);
+  const routesRef = useRef<RouteOption[]>([]);
+  routesRef.current = routes;
+
+  const clearRecommendation = useCallback(() => {
+    recommendationCounterRef.current += 1;
+    setRecommendation(null);
+    setIsLoadingRecommendation(false);
+    setRecommendationError(null);
+  }, []);
+
   const hasValidMapsKey = MAPS_JS_API_KEY.length > 0 && !MAPS_JS_API_KEY.startsWith('MY_');
+
+  const runRecommendation = useCallback(
+    async (
+      routeCheckpointResults: RouteCheckpoints[],
+      summariesByRoute: Record<string, RouteRiskSummaryData>,
+    ) => {
+      const recId = ++recommendationCounterRef.current;
+
+      if (routeCheckpointResults.length === 0) {
+        setRecommendation(null);
+        setRecommendationError(null);
+        setIsLoadingRecommendation(false);
+        return;
+      }
+
+      if (Object.keys(summariesByRoute).length === 0) {
+        setRecommendation(null);
+        setIsLoadingRecommendation(false);
+        setRecommendationError(
+          'All route risk assessments failed. Unable to generate a recommendation.',
+        );
+        return;
+      }
+
+      const routeMetaMap = new Map(routesRef.current.map((r, idx) => [r.route_id, { route: r, order: idx + 1 }]));
+      const inputs: RecommendationRouteInput[] = routeCheckpointResults.map((cpResult, idx) => {
+        const meta = routeMetaMap.get(cpResult.route_id);
+        const route = meta?.route;
+        const riskSummary = summariesByRoute[cpResult.route_id] ?? null;
+        const fallbackMiles = route ? Number((route.distance_meters / 1609.344).toFixed(2)) : 0;
+
+        return {
+          route_id: cpResult.route_id,
+          route_order: meta?.order ?? idx + 1,
+          // Use Phase 5 total_distance_miles when available so exposure sums match within tolerance.
+          distance_miles: riskSummary ? riskSummary.total_distance_miles : fallbackMiles,
+          duration_seconds: route?.duration_seconds ?? cpResult.duration_seconds,
+          summary_label: route?.summary ?? '',
+          distance_text: route?.distance_text ?? '',
+          duration_text: route?.duration_text ?? '',
+          risk_summary: riskSummary,
+        };
+      });
+
+      setIsLoadingRecommendation(true);
+      setRecommendation(null);
+      setRecommendationError(null);
+
+      const recResult = await fetchRouteRecommendation(inputs);
+
+      if (recId !== recommendationCounterRef.current) {
+        return;
+      }
+
+      setIsLoadingRecommendation(false);
+
+      if (!recResult.success || !recResult.data) {
+        setRecommendation(null);
+        setRecommendationError(
+          recResult.errorMessage ?? 'Unable to evaluate route recommendations.',
+        );
+        return;
+      }
+
+      setRecommendation(recResult.data);
+      if (
+        recResult.data.recommendation_status === 'recommended' &&
+        recResult.data.recommended_route_id
+      ) {
+        setSelectedRouteId(recResult.data.recommended_route_id);
+        setSelectedCheckpoint(null);
+      }
+    },
+    [],
+  );
 
   const runRiskAssessment = useCallback(
     async (
@@ -121,6 +220,7 @@ export function RoutePlannerPage() {
         setRiskByCheckpoint({});
         setRiskErrorByRoute({});
         setIsLoadingRisk(false);
+        clearRecommendation();
         return;
       }
 
@@ -128,6 +228,7 @@ export function RoutePlannerPage() {
       setRiskSummaryByRoute({});
       setRiskByCheckpoint({});
       setRiskErrorByRoute({});
+      clearRecommendation();
 
       const nextSummaries: Record<string, RouteRiskSummaryData> = {};
       const nextByCp: Record<string, CheckpointRiskResult> = {};
@@ -191,8 +292,11 @@ export function RoutePlannerPage() {
       setRiskByCheckpoint(nextByCp);
       setRiskErrorByRoute(nextErrors);
       setIsLoadingRisk(false);
+
+      // Phase 6 runs strictly after all Phase 5 route risk assessments finish.
+      void runRecommendation(routeCheckpointResults, nextSummaries);
     },
-    [],
+    [clearRecommendation, runRecommendation],
   );
 
   const runWeatherFetch = useCallback(async (routeCheckpointResults: RouteCheckpoints[]) => {
@@ -348,6 +452,7 @@ export function RoutePlannerPage() {
         setRiskByCheckpoint({});
         setRiskErrorByRoute({});
         setIsLoadingRisk(false);
+        clearRecommendation();
         latestWeatherByCpRef.current = {};
         latestWeatherErrRef.current = {};
         setCheckpointError(result.errorMessage ?? 'Unable to generate route checkpoints.');
@@ -365,7 +470,7 @@ export function RoutePlannerPage() {
       // Fetch weather asynchronously without blocking routes/checkpoints display.
       void runWeatherFetch(result.routes);
     },
-    [runWeatherFetch],
+    [clearRecommendation, runWeatherFetch],
   );
 
   // Validate departure date/time and regenerate checkpoints whenever interval, date, or time changes.
@@ -404,6 +509,7 @@ export function RoutePlannerPage() {
       setRiskSummaryByRoute({});
       setRiskByCheckpoint({});
       setRiskErrorByRoute({});
+      clearRecommendation();
       setLoadWeightError(parsedLoad.error);
       return;
     }
@@ -419,6 +525,7 @@ export function RoutePlannerPage() {
     return () => window.clearTimeout(timer);
   }, [
     checkpointsByRoute,
+    clearRecommendation,
     isGeneratingCheckpoints,
     isLoadingWeather,
     loadWeightInput,
@@ -495,6 +602,7 @@ export function RoutePlannerPage() {
       setRiskByCheckpoint({});
       setRiskErrorByRoute({});
       setIsLoadingRisk(false);
+      clearRecommendation();
       latestWeatherByCpRef.current = {};
       latestWeatherErrRef.current = {};
       setEtaNotice(null);
@@ -502,6 +610,8 @@ export function RoutePlannerPage() {
       return;
     }
 
+    clearRecommendation();
+    routesRef.current = result.routes;
     setRoutes(result.routes);
     setSelectedRouteId(result.routes[0]?.route_id ?? null);
     setSelectedCheckpoint(null);
@@ -520,6 +630,13 @@ export function RoutePlannerPage() {
   const departureState = buildDepartureDateTime(departureDate, departureTime);
   const localOffsetLabel = departureState.offsetLabel ?? getLocalTimezoneOffsetLabel();
   const parsedLoadWeight = parseLoadWeightLbs(loadWeightInput);
+  const recommendationByRoute = new Map<string, RouteRecommendationEvaluation>(
+    (recommendation?.routes ?? []).map((item) => [item.route_id, item]),
+  );
+  const verifiedRecommendedRouteId =
+    recommendation?.recommendation_status === 'recommended'
+      ? recommendation.recommended_route_id
+      : null;
 
   const plannerContent = (
     <div className="space-y-6">
@@ -528,9 +645,37 @@ export function RoutePlannerPage() {
           Route Planner
         </h1>
         <p className="text-sm text-slate-600">
-          Compare up to three driving routes and generate evenly spaced checkpoints along the road geometry.
+          Compare up to three driving routes using weather risk exposure, load-weight rules, and estimated travel time.
         </p>
       </div>
+
+      {/* Phase 6: Top-level recommendation status banner */}
+      {isLoadingRecommendation && (
+        <div
+          role="status"
+          className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-slate-700"
+        >
+          <Loader2 className="h-4 w-4 text-blue-700 animate-spin shrink-0" aria-hidden="true" />
+          <span>Comparing route risk summaries and generating recommendation…</span>
+        </div>
+      )}
+
+      {!isLoadingRecommendation && recommendationError && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-800"
+        >
+          <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="leading-relaxed">{recommendationError}</p>
+        </div>
+      )}
+
+      {!isLoadingRecommendation && recommendation && (
+        <RecommendedRouteBanner
+          recommendation={recommendation}
+          onInspectRoute={handleSelectRoute}
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)] gap-6 items-start">
         {/* Left Rail: Route Form + Checkpoint Controls + Route Comparison Cards */}
@@ -789,24 +934,33 @@ export function RoutePlannerPage() {
                 </div>
               )}
 
-              {routes.map((route, index) => (
-                <RouteCard
-                  key={route.route_id}
-                  route={route}
-                  index={index}
-                  isSelected={route.route_id === selectedRouteId}
-                  checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
-                  isGeneratingCheckpoints={isGeneratingCheckpoints}
-                  weatherSummary={weatherSummaryByRoute[route.route_id] ?? null}
-                  isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
-                  weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
-                  weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
-                  riskSummary={riskSummaryByRoute[route.route_id] ?? null}
-                  isLoadingRisk={isLoadingRisk && Boolean(checkpointsByRoute[route.route_id])}
-                  riskErrorMessage={riskErrorByRoute[route.route_id] ?? null}
-                  onSelect={handleSelectRoute}
-                />
-              ))}
+              {routes.map((route, index) => {
+                const routeEval = recommendationByRoute.get(route.route_id);
+                return (
+                  <RouteCard
+                    key={route.route_id}
+                    route={route}
+                    index={index}
+                    isSelected={route.route_id === selectedRouteId}
+                    checkpointCount={checkpointsByRoute[route.route_id]?.checkpoint_count}
+                    isGeneratingCheckpoints={isGeneratingCheckpoints}
+                    weatherSummary={weatherSummaryByRoute[route.route_id] ?? null}
+                    isLoadingWeather={isLoadingWeather && Boolean(checkpointsByRoute[route.route_id])}
+                    weatherErrorStatus={weatherErrorByRoute[route.route_id]?.status ?? null}
+                    weatherErrorMessage={weatherErrorByRoute[route.route_id]?.message ?? null}
+                    riskSummary={riskSummaryByRoute[route.route_id] ?? null}
+                    isLoadingRisk={isLoadingRisk && Boolean(checkpointsByRoute[route.route_id])}
+                    riskErrorMessage={riskErrorByRoute[route.route_id] ?? null}
+                    isRecommended={route.route_id === verifiedRecommendedRouteId}
+                    isInformationalAlternative={
+                      recommendation?.recommendation_status === 'no_safe_route' &&
+                      route.route_id === recommendation.informational_alternative_route_id
+                    }
+                    eligibility={routeEval?.eligibility ?? null}
+                    onSelect={handleSelectRoute}
+                  />
+                );
+              })}
 
               {/* ETA approximation or missing departure notice */}
               {etaNotice && !isGeneratingCheckpoints && (
@@ -853,6 +1007,7 @@ export function RoutePlannerPage() {
             <RouteMap
               routes={routes}
               selectedRouteId={selectedRouteId}
+              recommendedRouteId={verifiedRecommendedRouteId}
               checkpoints={selectedRouteCheckpoints}
               selectedCheckpointId={selectedCheckpoint?.checkpoint_id ?? null}
               onSelectRoute={handleSelectRoute}
@@ -928,6 +1083,18 @@ export function RoutePlannerPage() {
           </div>
         </div>
       </div>
+
+      {/* Phase 6: Full-width comparison matrix & deterministic explanation */}
+      {!isLoadingRecommendation && recommendation && (
+        <div className="space-y-4">
+          <RouteComparisonTable
+            recommendation={recommendation}
+            selectedRouteId={selectedRouteId}
+            onSelectRoute={handleSelectRoute}
+          />
+          <RecommendationExplanation recommendation={recommendation} />
+        </div>
+      )}
     </div>
   );
 
