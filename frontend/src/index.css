@@ -66,6 +66,49 @@
   animation-iteration-count: infinite;
 }
 
+@keyframes calendar-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes calendar-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes calendar-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.calendar-enter-next {
+  animation: calendar-slide-next 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.calendar-enter-prev {
+  animation: calendar-slide-prev 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.calendar-enter-fade {
+  animation: calendar-fade-in 150ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,11 +1,20 @@
 import * as React from "react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
+type ClassValue = string | number | boolean | null | undefined | ClassValue[];
+
+function cn(...inputs: ClassValue[]): string {
+  const classes: string[] = [];
+  for (const input of inputs) {
+    if (!input) continue;
+    if (Array.isArray(input)) {
+      const nested = cn(...input);
+      if (nested) classes.push(nested);
+    } else if (typeof input === "string" || typeof input === "number") {
+      classes.push(String(input));
+    }
+  }
+  return classes.join(" ");
 }
 
 /* ─── Types ─────────────────────────────────────────────────── */
@@ -63,10 +72,6 @@ interface CalendarRangeProps extends CalendarSharedProps {
 }
 
 export type CalendarProps = CalendarSingleProps | CalendarMultipleProps | CalendarRangeProps;
-
-/* ─── Easing ────────────────────────────────────────────────── */
-
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 /* ─── Date Helpers ──────────────────────────────────────────── */
 
@@ -177,7 +182,6 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
     onSelect?: (value: Date | undefined | Date[] | DateRange | undefined) => void;
   };
 
-  const prefersReducedMotion = useReducedMotion();
   const today = React.useMemo(() => startOfDay(new Date()), []);
 
   const [internalMonth, setInternalMonth] = React.useState(() =>
@@ -355,7 +359,7 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
             "focus-visible:ring-2 focus-visible:ring-[color:var(--primitive-ring,color-mix(in_srgb,var(--foreground)_45%,transparent))]",
           )}
         >
-          <IconChevronLeft className="size-4" stroke={1.9} />
+          <ChevronLeft className="size-4" strokeWidth={1.9} />
         </button>
 
         <div className="flex items-center gap-0.5">
@@ -424,21 +428,16 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
             "focus-visible:ring-2 focus-visible:ring-[color:var(--primitive-ring,color-mix(in_srgb,var(--foreground)_45%,transparent))]",
           )}
         >
-          <IconChevronRight className="size-4" stroke={1.9} />
+          <ChevronRight className="size-4" strokeWidth={1.9} />
         </button>
       </div>
 
       <div className="relative overflow-hidden">
-        <AnimatePresence mode="popLayout" initial={false} custom={direction}>
-          {navView === "days" && (
-            <motion.div
-              key={`${displayedMonth.getFullYear()}-${displayedMonth.getMonth()}`}
-              custom={direction}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: direction * 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: direction * -12 }}
-              transition={{ duration: prefersReducedMotion ? 0.12 : 0.18, ease: EASE_OUT }}
-            >
+        {navView === "days" && (
+          <div
+            key={`${displayedMonth.getFullYear()}-${displayedMonth.getMonth()}`}
+            className={direction >= 0 ? "calendar-enter-next" : "calendar-enter-prev"}
+          >
               <div className="mb-1 grid grid-cols-7">
                 {weekdayLabels.map((label, i) => (
                   <div
@@ -525,20 +524,21 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
                               "relative z-10 flex size-8 items-center justify-center rounded-full text-[13px] tabular-nums",
                               "outline-none transition-colors duration-150",
                               "focus-visible:ring-2 focus-visible:ring-[color:var(--primitive-ring,color-mix(in_srgb,var(--foreground)_45%,transparent))]",
-                              state.outsideMonth ? "text-[var(--muted-foreground)]/40" : "text-[var(--foreground)]",
-                              !state.isSelected &&
-                                !state.isDayDisabled &&
-                                "hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
-                              state.isSelected &&
-                                "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))] hover:bg-[color:var(--primitive-control-solid-hover,color-mix(in_srgb,var(--primary)_90%,var(--background)))]",
+                              state.isSelected
+                                ? "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))] hover:bg-[color:var(--primitive-control-solid-hover,color-mix(in_srgb,var(--primary)_90%,var(--background)))]"
+                                : state.isBookedDay
+                                  ? "pointer-events-none text-[var(--muted-foreground)]/50 line-through"
+                                  : state.isDayDisabled
+                                    ? "pointer-events-none text-[var(--muted-foreground)] opacity-30"
+                                    : cn(
+                                        state.outsideMonth
+                                          ? "text-[var(--muted-foreground)]/40"
+                                          : "text-[var(--foreground)]",
+                                        "hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
+                                      ),
                               state.isToday &&
                                 !state.isSelected &&
                                 "border border-[var(--border)] font-semibold",
-                              state.isDayDisabled &&
-                                !state.isBookedDay &&
-                                "pointer-events-none text-[var(--muted-foreground)] opacity-30",
-                              state.isBookedDay &&
-                                "pointer-events-none text-[var(--muted-foreground)]/50 line-through",
                             )}
                           >
                             {date.getDate()}
@@ -552,50 +552,40 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
                   </div>
                 ))}
               </div>
-            </motion.div>
-          )}
+            </div>
+        )}
 
-          {navView === "months" && (
-            <motion.div
-              key="months"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: prefersReducedMotion ? 0.12 : 0.15, ease: EASE_OUT }}
-              className="grid grid-cols-3 gap-1 py-1"
-            >
-              {MONTH_NAMES.map((name, i) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => {
-                    setMonth(new Date(displayedMonth.getFullYear(), i, 1), 1);
-                    setNavView("days");
-                  }}
-                  className={cn(
-                    "flex h-10 items-center justify-center rounded-[var(--primitive-radius-control-sm,0.625rem)] text-[13px] text-[var(--foreground)]",
-                    "outline-none transition-colors duration-150",
-                    "hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
-                    i === displayedMonth.getMonth() &&
-                      "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))]",
-                  )}
-                >
-                  {name.slice(0, 3)}
-                </button>
-              ))}
-            </motion.div>
-          )}
+        {navView === "months" && (
+          <div
+            key="months"
+            className="calendar-enter-fade grid grid-cols-3 gap-1 py-1"
+          >
+            {MONTH_NAMES.map((name, i) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setMonth(new Date(displayedMonth.getFullYear(), i, 1), 1);
+                  setNavView("days");
+                }}
+                className={cn(
+                  "flex h-10 items-center justify-center rounded-[var(--primitive-radius-control-sm,0.625rem)] text-[13px]",
+                  "outline-none transition-colors duration-150",
+                  i === displayedMonth.getMonth()
+                    ? "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))]"
+                    : "text-[var(--foreground)] hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
+                )}
+              >
+                {name.slice(0, 3)}
+              </button>
+            ))}
+          </div>
+        )}
 
-          {navView === "years" && (
-            <motion.div
-              key="years"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: prefersReducedMotion ? 0.12 : 0.15, ease: EASE_OUT }}
-            >
-              <div className="mb-1 flex items-center justify-between px-0.5">
-                <button
+        {navView === "years" && (
+          <div key="years" className="calendar-enter-fade">
+            <div className="mb-1 flex items-center justify-between px-0.5">
+              <button
                   type="button"
                   aria-label="Previous years"
                   onClick={() => setYearAnchor((y) => y - 12)}
@@ -606,7 +596,7 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
                     "focus-visible:ring-2 focus-visible:ring-[color:var(--primitive-ring,color-mix(in_srgb,var(--foreground)_45%,transparent))]",
                   )}
                 >
-                  <IconChevronLeft className="size-4" stroke={1.9} />
+                  <ChevronLeft className="size-4" strokeWidth={1.9} />
                 </button>
                 <span className="text-[length:var(--primitive-text-hint,0.6875rem)] font-medium text-[var(--muted-foreground)]">
                   {yearAnchor - 5}-{yearAnchor + 6}
@@ -622,7 +612,7 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
                     "focus-visible:ring-2 focus-visible:ring-[color:var(--primitive-ring,color-mix(in_srgb,var(--foreground)_45%,transparent))]",
                   )}
                 >
-                  <IconChevronRight className="size-4" stroke={1.9} />
+                  <ChevronRight className="size-4" strokeWidth={1.9} />
                 </button>
               </div>
 
@@ -636,20 +626,19 @@ export const Calendar = React.forwardRef<HTMLDivElement, CalendarProps>((props, 
                       setNavView("months");
                     }}
                     className={cn(
-                      "flex h-10 items-center justify-center rounded-[var(--primitive-radius-control-sm,0.625rem)] text-[13px] tabular-nums text-[var(--foreground)]",
+                      "flex h-10 items-center justify-center rounded-[var(--primitive-radius-control-sm,0.625rem)] text-[13px] tabular-nums",
                       "outline-none transition-colors duration-150",
-                      "hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
-                      year === displayedMonth.getFullYear() &&
-                        "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))]",
+                      year === displayedMonth.getFullYear()
+                        ? "bg-[color:var(--primitive-control-solid,var(--primary))] text-[color:var(--primitive-control-solid-foreground,var(--primary-foreground))]"
+                        : "text-[var(--foreground)] hover:bg-[color:var(--primitive-surface-hover,color-mix(in_srgb,var(--foreground)_4%,transparent))]",
                     )}
                   >
                     {year}
                   </button>
                 ))}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+          </div>
+        )}
       </div>
     </div>
   );
