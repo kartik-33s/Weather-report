@@ -98,18 +98,18 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
   const pageTitle = getPageTitle(location.pathname);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${
+    `flex items-center gap-2.5 px-3 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 ${
       isActive
-        ? 'bg-slate-900 text-white'
-        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+        ? 'bg-white text-zinc-950'
+        : 'text-zinc-400 hover:bg-zinc-900 hover:text-white'
     }`;
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-black text-zinc-50">
       {/* Mobile backdrop */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-900/40 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-xs lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
           aria-hidden="true"
         />
@@ -117,23 +117,23 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-zinc-950 border-r border-zinc-800 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200">
+        <div className="h-16 px-5 flex items-center justify-between border-b border-zinc-800">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-md bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <div className="h-8 w-8 rounded-md bg-white text-zinc-950 flex items-center justify-center shrink-0">
               <Truck className="h-4 w-4" aria-hidden="true" />
             </div>
-            <span className="font-semibold text-sm tracking-tight text-slate-900 truncate">
+            <span className="font-semibold text-sm tracking-tight text-white truncate">
               Truck Routing
             </span>
           </div>
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="lg:hidden p-1.5 text-slate-500 hover:text-slate-900 rounded-md focus-visible:outline-2 focus-visible:outline-blue-700"
+            className="lg:hidden p-1.5 text-zinc-400 hover:text-white rounded-md focus-visible:outline-2 focus-visible:outline-blue-500"
             aria-label="Close navigation menu"
           >
             <X className="h-5 w-5" aria-hidden="true" />
@@ -155,32 +155,32 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
           ))}
         </nav>
 
-        <div className="px-5 py-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-          <p className="font-medium text-slate-700">Phase 4 Weather API</p>
+        <div className="px-5 py-4 border-t border-zinc-800 text-xs text-zinc-500 space-y-1">
+          <p className="font-medium text-zinc-300">Phase 4 Weather API</p>
           <p>React · Django 5.2 · SQLite</p>
         </div>
       </aside>
 
       {/* Main area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 shrink-0">
+      <div className="flex-1 min-w-0 flex flex-col bg-grid-black">
+        <header className="h-16 bg-zinc-950 border-b border-zinc-800 px-4 sm:px-8 flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-md focus-visible:outline-2 focus-visible:outline-blue-700"
+              className="lg:hidden p-2 -ml-2 text-zinc-400 hover:text-white rounded-md focus-visible:outline-2 focus-visible:outline-blue-500"
               aria-label="Open navigation menu"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-500 whitespace-nowrap shrink-0">
+              <span className="hidden sm:inline text-zinc-400 whitespace-nowrap shrink-0">
                 Weather-Aware Truck Routing
               </span>
-              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+              <span className="hidden sm:inline text-zinc-700" aria-hidden="true">
                 /
               </span>
-              <span className="font-medium text-slate-900 truncate">{pageTitle}</span>
+              <span className="font-medium text-white truncate">{pageTitle}</span>
             </div>
           </div>
 
@@ -188,7 +188,7 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-zinc-950 bg-white rounded-md hover:bg-zinc-200 disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 shrink-0 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -206,7 +206,7 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
           {children}
         </main>
 
-        <div className="w-full border-t border-slate-200">
+        <div className="w-full border-t border-zinc-800">
           <DoodleCrewFooter
             wordmark="ROUTING"
             brand="Truck Routing"
@@ -222,8 +222,8 @@ export function Layout({ children, isRefreshing, onRefresh }: LayoutProps) {
             socials={[]}
             crew={FOOTER_CREW}
             doodles={FOOTER_DOODLES}
-            preset="paper"
-            palette={{ background: '#f8fafc', ink: '#0f172a', accent: '#1d4ed8' }}
+            preset="night"
+            palette={{ background: '#000000', ink: '#f4f4f5', accent: '#3b82f6' }}
             height="560px"
           />
         </div>

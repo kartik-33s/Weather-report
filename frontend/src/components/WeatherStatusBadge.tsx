@@ -11,27 +11,27 @@ const BADGE_CONFIG: Record<
 > = {
   loading: {
     label: 'Loading weather…',
-    className: 'bg-slate-100 text-slate-600 border-slate-200',
+    className: 'bg-zinc-900 text-zinc-400 border-zinc-800',
   },
   available: {
     label: 'Weather available',
-    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    className: 'bg-emerald-950/50 text-emerald-300 border-emerald-800/70',
   },
   forecast_unavailable: {
     label: 'Forecast unavailable',
-    className: 'bg-amber-50 text-amber-800 border-amber-200',
+    className: 'bg-amber-950/50 text-amber-300 border-amber-800/70',
   },
   arrival_time_missing: {
     label: 'Arrival time missing',
-    className: 'bg-amber-50 text-amber-800 border-amber-200',
+    className: 'bg-amber-950/50 text-amber-300 border-amber-800/70',
   },
   api_error: {
     label: 'Weather API error',
-    className: 'bg-red-50 text-red-800 border-red-200',
+    className: 'bg-red-950/50 text-red-300 border-red-800/70',
   },
   configuration_error: {
     label: 'Not configured',
-    className: 'bg-slate-100 text-slate-700 border-slate-300',
+    className: 'bg-zinc-900 text-zinc-300 border-zinc-700',
   },
 };
 

@@ -99,22 +99,22 @@ export function EnvironmentPage() {
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
+        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-50">
           Environment
         </h1>
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-zinc-400">
           Variable templates and secret boundaries. Configure actual values in local .env files excluded from Git.
         </p>
       </div>
 
       {/* Variables Table */}
-      <section aria-labelledby="env-vars-heading" className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+      <section aria-labelledby="env-vars-heading" className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 id="env-vars-heading" className="text-base font-semibold text-slate-900">
+            <h2 id="env-vars-heading" className="text-base font-semibold text-zinc-50">
               Configuration variables
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-zinc-400">
               {visibleVariables.length} variables shown · Placeholder documentation only
             </p>
           </div>
@@ -122,7 +122,7 @@ export function EnvironmentPage() {
           <div
             role="group"
             aria-label="Filter environment variables by scope"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-md"
+            className="flex items-center gap-1 p-1 bg-zinc-900 rounded-md"
           >
             {(['all', 'backend', 'frontend'] as const).map((option) => (
               <button
@@ -132,8 +132,8 @@ export function EnvironmentPage() {
                 aria-pressed={filter === option}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors capitalize whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700 ${
                   filter === option
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-zinc-950 text-zinc-50 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-50'
                 }`}
               >
                 {option === 'all' ? 'All' : option}
@@ -145,32 +145,32 @@ export function EnvironmentPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+              <tr className="border-b border-zinc-800 bg-zinc-900/60 text-xs font-medium text-zinc-400">
                 <th className="py-3 px-6">Variable</th>
                 <th className="py-3 px-4">Scope</th>
                 <th className="py-3 px-4">Visibility</th>
                 <th className="py-3 px-6">Purpose</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-zinc-800/80 text-sm">
               {visibleVariables.map((variable) => (
-                <tr key={variable.name} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3.5 px-6 font-mono text-xs font-medium text-slate-900 whitespace-nowrap">
+                <tr key={variable.name} className="hover:bg-zinc-900/50 transition-colors">
+                  <td className="py-3.5 px-6 font-mono text-xs font-medium text-zinc-50 whitespace-nowrap">
                     {variable.name}
                   </td>
-                  <td className="py-3.5 px-4 text-xs text-slate-600 capitalize whitespace-nowrap">
+                  <td className="py-3.5 px-4 text-xs text-zinc-400 capitalize whitespace-nowrap">
                     {variable.scope}
                   </td>
                   <td className="py-3.5 px-4 text-xs font-medium whitespace-nowrap">
                     <span
                       className={
-                        variable.visibility === 'Server only' ? 'text-slate-800' : 'text-blue-700'
+                        variable.visibility === 'Server only' ? 'text-zinc-200' : 'text-blue-400'
                       }
                     >
                       {variable.visibility}
                     </span>
                   </td>
-                  <td className="py-3.5 px-6 text-xs text-slate-600 min-w-[240px]">
+                  <td className="py-3.5 px-6 text-xs text-zinc-400 min-w-[240px]">
                     {variable.purpose}
                   </td>
                 </tr>
@@ -181,29 +181,29 @@ export function EnvironmentPage() {
       </section>
 
       {/* External APIs */}
-      <section aria-labelledby="external-apis-heading" className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
-          <h2 id="external-apis-heading" className="text-base font-semibold text-slate-900">
+      <section aria-labelledby="external-apis-heading" className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-zinc-800">
+          <h2 id="external-apis-heading" className="text-base font-semibold text-zinc-50">
             External APIs
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-zinc-400">
             Google Maps Platform APIs and WeatherAPI are active server-side/browser-restricted as configured.
           </p>
         </div>
 
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-zinc-800/80">
           {EXTERNAL_APIS.map((api) => (
             <li
               key={api.name}
               className="px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
             >
               <div className="space-y-0.5 min-w-0">
-                <p className="text-sm font-medium text-slate-900">{api.name}</p>
-                <p className="text-xs text-slate-600">
+                <p className="text-sm font-medium text-zinc-50">{api.name}</p>
+                <p className="text-xs text-zinc-400">
                   {api.usage} · <span className="font-mono">{api.keyLocation}</span>
                 </p>
               </div>
-              <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+              <span className="text-xs text-zinc-400 whitespace-nowrap shrink-0">
                 {api.status}
               </span>
             </li>

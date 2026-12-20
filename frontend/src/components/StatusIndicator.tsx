@@ -16,22 +16,22 @@ const STATUS_META: Record<
 > = {
   checking: {
     defaultLabel: 'Checking',
-    textClass: 'text-amber-700',
+    textClass: 'text-amber-400',
     Icon: Clock,
   },
   connected: {
     defaultLabel: 'Connected',
-    textClass: 'text-emerald-700',
+    textClass: 'text-emerald-400',
     Icon: CheckCircle2,
   },
   disconnected: {
     defaultLabel: 'Disconnected',
-    textClass: 'text-red-700',
+    textClass: 'text-red-400',
     Icon: XCircle,
   },
   unreachable: {
     defaultLabel: 'Unreachable',
-    textClass: 'text-red-700',
+    textClass: 'text-red-400',
     Icon: WifiOff,
   },
 };

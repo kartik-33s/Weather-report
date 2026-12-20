@@ -77,26 +77,26 @@ export function ArchitecturePage() {
   return (
     <div className="space-y-8">
       <div className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
+        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-50">
           Architecture
         </h1>
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-zinc-400">
           Modular repository structure and Phase 1–4 scope boundaries.
         </p>
       </div>
 
       {/* Repository Explorer */}
-      <section aria-labelledby="repo-structure-heading" className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
-          <h2 id="repo-structure-heading" className="text-base font-semibold text-slate-900">
+      <section aria-labelledby="repo-structure-heading" className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-zinc-800">
+          <h2 id="repo-structure-heading" className="text-base font-semibold text-zinc-50">
             Repository layout
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-zinc-400">
             Select a folder to expand or collapse its modules.
           </p>
         </div>
 
-        <ul className="divide-y divide-slate-100">
+        <ul className="divide-y divide-zinc-800/80">
           {REPO_TREE.map((node) => {
             const isOpen = Boolean(expanded[node.path]);
             return (
@@ -107,26 +107,26 @@ export function ArchitecturePage() {
                       type="button"
                       onClick={() => toggleFolder(node.path)}
                       aria-expanded={isOpen}
-                      className="w-full px-6 py-3.5 flex items-start justify-between gap-4 text-left hover:bg-slate-50 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-700"
+                      className="w-full px-6 py-3.5 flex items-start justify-between gap-4 text-left hover:bg-zinc-900 transition-colors focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-blue-700"
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
                         {isOpen ? (
-                          <ChevronDown className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
+                          <ChevronDown className="h-4 w-4 text-zinc-500 mt-0.5 shrink-0" aria-hidden="true" />
                         ) : (
-                          <ChevronRight className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
+                          <ChevronRight className="h-4 w-4 text-zinc-500 mt-0.5 shrink-0" aria-hidden="true" />
                         )}
-                        <Folder className="h-4 w-4 text-slate-600 mt-0.5 shrink-0" aria-hidden="true" />
-                        <span className="font-mono text-sm font-medium text-slate-900 whitespace-nowrap">
+                        <Folder className="h-4 w-4 text-zinc-400 mt-0.5 shrink-0" aria-hidden="true" />
+                        <span className="font-mono text-sm font-medium text-zinc-50 whitespace-nowrap">
                           {node.name}
                         </span>
                       </div>
-                      <span className="hidden sm:inline text-xs text-slate-500 text-right">
+                      <span className="hidden sm:inline text-xs text-zinc-400 text-right">
                         {node.description}
                       </span>
                     </button>
 
                     {isOpen && node.children && (
-                      <ul className="bg-slate-50/50 border-t border-slate-100 divide-y divide-slate-100">
+                      <ul className="bg-zinc-900/40 border-t border-zinc-800/80 divide-y divide-zinc-800/80">
                         {node.children.map((child) => (
                           <li
                             key={child.path}
@@ -134,15 +134,15 @@ export function ArchitecturePage() {
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               {child.kind === 'folder' ? (
-                                <Folder className="h-3.5 w-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                                <Folder className="h-3.5 w-3.5 text-zinc-400 shrink-0" aria-hidden="true" />
                               ) : (
-                                <FileCode2 className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                                <FileCode2 className="h-3.5 w-3.5 text-zinc-500 shrink-0" aria-hidden="true" />
                               )}
-                              <span className="font-mono text-xs font-medium text-slate-800 truncate">
+                              <span className="font-mono text-xs font-medium text-zinc-200 truncate">
                                 {child.name}
                               </span>
                             </div>
-                            <span className="text-xs text-slate-500 sm:text-right">
+                            <span className="text-xs text-zinc-400 sm:text-right">
                               {child.description}
                             </span>
                           </li>
@@ -153,12 +153,12 @@ export function ArchitecturePage() {
                 ) : (
                   <div className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-4">
                     <div className="flex items-center gap-2.5 pl-6 min-w-0">
-                      <FileCode2 className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-                      <span className="font-mono text-sm font-medium text-slate-900 whitespace-nowrap">
+                      <FileCode2 className="h-4 w-4 text-zinc-500 shrink-0" aria-hidden="true" />
+                      <span className="font-mono text-sm font-medium text-zinc-50 whitespace-nowrap">
                         {node.name}
                       </span>
                     </div>
-                    <span className="text-xs text-slate-500 pl-6 sm:pl-0 sm:text-right">
+                    <span className="text-xs text-zinc-400 pl-6 sm:pl-0 sm:text-right">
                       {node.description}
                     </span>
                   </div>
@@ -170,12 +170,12 @@ export function ArchitecturePage() {
       </section>
 
       {/* Scope Matrix */}
-      <section aria-labelledby="scope-matrix-heading" className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
-          <h2 id="scope-matrix-heading" className="text-base font-semibold text-slate-900">
+      <section aria-labelledby="scope-matrix-heading" className="bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-zinc-800">
+          <h2 id="scope-matrix-heading" className="text-base font-semibold text-zinc-50">
             Phase 1 scope boundaries
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-zinc-400">
             Routing logic, weather calls, and risk scoring remain intentionally deferred.
           </p>
         </div>
@@ -183,34 +183,34 @@ export function ArchitecturePage() {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+              <tr className="border-b border-zinc-800 bg-zinc-900/60 text-xs font-medium text-zinc-400">
                 <th className="py-3 px-6">Capability</th>
                 <th className="py-3 px-4">Phase</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-6">Notes</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
+            <tbody className="divide-y divide-zinc-800/80 text-sm">
               {SCOPE_ITEMS.map((item) => (
-                <tr key={item.capability} className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3.5 px-6 font-medium text-slate-900">{item.capability}</td>
-                  <td className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
+                <tr key={item.capability} className="hover:bg-zinc-900/50 transition-colors">
+                  <td className="py-3.5 px-6 font-medium text-zinc-50">{item.capability}</td>
+                  <td className="py-3.5 px-4 text-xs text-zinc-400 whitespace-nowrap">
                     {item.phase}
                   </td>
                   <td className="py-3.5 px-4 text-xs font-medium whitespace-nowrap">
                     <span
                       className={
                         item.status === 'Implemented'
-                          ? 'text-emerald-700'
+                          ? 'text-emerald-400'
                           : item.status === 'Configuration only'
-                            ? 'text-amber-700'
-                            : 'text-slate-500'
+                            ? 'text-amber-400'
+                            : 'text-zinc-400'
                       }
                     >
                       {item.status}
                     </span>
                   </td>
-                  <td className="py-3.5 px-6 text-xs text-slate-600">{item.notes}</td>
+                  <td className="py-3.5 px-6 text-xs text-zinc-400">{item.notes}</td>
                 </tr>
               ))}
             </tbody>

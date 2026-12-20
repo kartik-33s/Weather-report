@@ -7,19 +7,19 @@ interface RouteEligibilityBadgeProps {
 const ELIGIBILITY_META: Record<RouteEligibilityStatus, { label: string; classes: string }> = {
   eligible: {
     label: 'Eligible',
-    classes: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    classes: 'bg-emerald-950/50 text-emerald-300 border-emerald-800/70',
   },
   ineligible: {
     label: 'Ineligible (No Travel)',
-    classes: 'bg-red-50 text-red-800 border-red-200',
+    classes: 'bg-red-950/50 text-red-300 border-red-800/70',
   },
   insufficient_weather_data: {
     label: 'Insufficient Data (<80%)',
-    classes: 'bg-amber-50 text-amber-900 border-amber-300',
+    classes: 'bg-amber-950/50 text-amber-200 border-amber-700/70',
   },
   invalid_route_data: {
     label: 'Unavailable',
-    classes: 'bg-slate-100 text-slate-700 border-slate-300',
+    classes: 'bg-zinc-900 text-zinc-300 border-zinc-700',
   },
 };
 

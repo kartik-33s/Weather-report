@@ -18,12 +18,12 @@ const RISK_META: Record<RiskDisplayLevel, { label: string; classes: string; dot:
   },
   high: {
     label: 'High',
-    classes: 'bg-orange-50 text-orange-900 border-orange-300',
+    classes: 'bg-orange-950/50 text-orange-200 border-orange-700/70',
     dot: 'bg-orange-500',
   },
   severe: {
     label: 'Severe',
-    classes: 'bg-red-50 text-red-800 border-red-300',
+    classes: 'bg-red-950/50 text-red-300 border-red-700/70',
     dot: 'bg-red-600',
   },
   no_travel: {
@@ -33,7 +33,7 @@ const RISK_META: Record<RiskDisplayLevel, { label: string; classes: string; dot:
   },
   unavailable: {
     label: 'Unavailable',
-    classes: 'bg-slate-100 text-slate-700 border-slate-300',
+    classes: 'bg-zinc-900 text-zinc-300 border-zinc-700',
     dot: 'bg-slate-400',
   },
 };

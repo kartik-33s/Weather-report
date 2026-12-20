@@ -10,13 +10,17 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@tabler/icons-react": "^3.60.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vis.gl/react-google-maps": "^1.10.2",
     "axios": "^1.9.0",
+    "clsx": "^2.1.1",
+    "framer-motion": "^15.0.3",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "react-router-dom": "^7.6.0"
+    "react-router-dom": "^7.6.0",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

@@ -41,7 +41,7 @@ export function WeatherDetailsPanel({
 }: WeatherDetailsPanelProps) {
   if (isLoading) {
     return (
-      <div className="pt-3 border-t border-slate-100 flex items-center gap-2 text-xs text-slate-500">
+      <div className="pt-3 border-t border-zinc-800/80 flex items-center gap-2 text-xs text-zinc-400">
         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
         <span>Loading checkpoint weather forecast…</span>
       </div>
@@ -58,18 +58,18 @@ export function WeatherDetailsPanel({
       routeErrorMessage ??
       'Weather forecast is not available for this checkpoint.';
     return (
-      <div className="pt-3 border-t border-slate-100 space-y-2">
+      <div className="pt-3 border-t border-zinc-800/80 space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-xs font-semibold text-slate-800">{label}</span>
+          <span className="text-xs font-semibold text-zinc-200">{label}</span>
           <WeatherStatusBadge status={effectiveStatus} />
         </div>
-        <p className="text-xs text-slate-600 leading-relaxed">{message}</p>
+        <p className="text-xs text-zinc-400 leading-relaxed">{message}</p>
       </div>
     );
   }
 
   return (
-    <div className="pt-3 border-t border-slate-100 space-y-3">
+    <div className="pt-3 border-t border-zinc-800/80 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           {weather.condition_icon && (
@@ -81,10 +81,10 @@ export function WeatherDetailsPanel({
             />
           )}
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 truncate">
+            <p className="text-xs font-semibold text-zinc-50 truncate">
               {weather.condition_text ?? 'Condition unavailable'}
             </p>
-            <p className="text-[11px] text-slate-500 tabular-nums">
+            <p className="text-[11px] text-zinc-400 tabular-nums">
               Forecast time: {formatWeatherTimestamp(weather.weather_time)}
             </p>
           </div>
@@ -94,14 +94,14 @@ export function WeatherDetailsPanel({
 
       <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <Thermometer className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Temperature</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.temperature_c !== null ? `${weather.temperature_c.toFixed(1)} °C` : 'N/A'}
             {weather.feelslike_c !== null && (
-              <span className="text-slate-500 font-normal block text-[11px]">
+              <span className="text-zinc-400 font-normal block text-[11px]">
                 Feels {weather.feelslike_c.toFixed(1)} °C
               </span>
             )}
@@ -109,15 +109,15 @@ export function WeatherDetailsPanel({
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <Wind className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Wind</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.wind_mph !== null ? `${weather.wind_mph.toFixed(1)} mph` : 'N/A'}
-            {weather.wind_dir && <span className="text-slate-600 font-normal"> {weather.wind_dir}</span>}
+            {weather.wind_dir && <span className="text-zinc-400 font-normal"> {weather.wind_dir}</span>}
             {weather.gust_mph !== null && (
-              <span className="text-slate-500 font-normal block text-[11px]">
+              <span className="text-zinc-400 font-normal block text-[11px]">
                 Gusts {weather.gust_mph.toFixed(1)} mph
               </span>
             )}
@@ -125,14 +125,14 @@ export function WeatherDetailsPanel({
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <CloudRain className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Rainfall</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.precip_mm !== null ? `${weather.precip_mm.toFixed(2)} mm` : 'N/A'}
             {weather.precip_in !== null && (
-              <span className="text-slate-500 font-normal block text-[11px]">
+              <span className="text-zinc-400 font-normal block text-[11px]">
                 {weather.precip_in.toFixed(2)} in
               </span>
             )}
@@ -140,24 +140,24 @@ export function WeatherDetailsPanel({
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <Snowflake className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Snowfall</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.snow_cm !== null ? `${weather.snow_cm.toFixed(2)} cm` : 'N/A'}
           </dd>
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <Droplets className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Humidity</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.humidity !== null ? `${weather.humidity}%` : 'N/A'}
             {weather.cloud !== null && (
-              <span className="text-slate-500 font-normal block text-[11px]">
+              <span className="text-zinc-400 font-normal block text-[11px]">
                 Cloud {weather.cloud}%
               </span>
             )}
@@ -165,11 +165,11 @@ export function WeatherDetailsPanel({
         </div>
 
         <div className="space-y-0.5">
-          <dt className="text-slate-500 flex items-center gap-1">
+          <dt className="text-zinc-400 flex items-center gap-1">
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Visibility</span>
           </dt>
-          <dd className="font-mono font-medium text-slate-900 tabular-nums">
+          <dd className="font-mono font-medium text-zinc-50 tabular-nums">
             {weather.vis_km !== null ? `${weather.vis_km.toFixed(1)} km` : 'N/A'}
           </dd>
         </div>

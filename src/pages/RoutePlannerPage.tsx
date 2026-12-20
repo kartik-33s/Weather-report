@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { AlertTriangle, ArrowUpDown, CalendarClock, Info, Loader2, Route as RouteIcon, Truck } from 'lucide-react';
 import { CheckpointDetailsPanel } from '@/src/components/CheckpointDetailsPanel';
+import { DatePickerField } from '@/src/components/DatePickerField';
 import { ForecastTimelineControl } from '@/src/components/ForecastTimelineControl';
 import { LocationInput } from '@/src/components/LocationInput';
 import { RecommendationExplanation } from '@/src/components/RecommendationExplanation';
@@ -884,10 +885,10 @@ export function RoutePlannerPage() {
   const plannerContent = (
     <div className="space-y-6">
       <div className="space-y-1.5">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
+        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-50">
           Route Planner
         </h1>
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-zinc-400">
           Compare up to three driving routes using weather risk exposure, load-weight rules, and estimated travel time.
         </p>
       </div>
@@ -896,9 +897,9 @@ export function RoutePlannerPage() {
       {isLoadingRecommendation && (
         <div
           role="status"
-          className="bg-white border border-slate-200 rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-slate-700"
+          className="bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-zinc-300"
         >
-          <Loader2 className="h-4 w-4 text-blue-700 animate-spin shrink-0" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 text-blue-400 animate-spin shrink-0" aria-hidden="true" />
           <span>Comparing route risk summaries and generating recommendation…</span>
         </div>
       )}
@@ -906,9 +907,9 @@ export function RoutePlannerPage() {
       {!isLoadingRecommendation && recommendationError && (
         <div
           role="alert"
-          className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-800"
+          className="bg-red-950/50 border border-red-800/70 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-300"
         >
-          <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
           <p className="leading-relaxed">{recommendationError}</p>
         </div>
       )}
@@ -924,29 +925,29 @@ export function RoutePlannerPage() {
       {routes.length > 0 && (
         <section aria-label="Suggested routes" className="space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-slate-800 text-sm">Suggested Routes</span>
+            <div className="flex items-center gap-2 text-xs text-zinc-400">
+              <span className="font-semibold text-zinc-200 text-sm">Suggested Routes</span>
               <span>·</span>
               <span>
                 {routes.length} {routes.length === 1 ? 'route' : 'routes'} · every {intervalMiles} mi
               </span>
             </div>
             {isGeneratingCheckpoints ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-blue-700 font-medium">
+              <span className="inline-flex items-center gap-1.5 text-xs text-blue-400 font-medium">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 <span>Updating checkpoints…</span>
               </span>
             ) : (
-              <span className="text-xs text-slate-500">Hover to inspect · Click to highlight on map</span>
+              <span className="text-xs text-zinc-400">Hover to inspect · Click to highlight on map</span>
             )}
           </div>
 
           {weatherBannerError && (
             <div
               role="status"
-              className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900"
+              className="bg-amber-950/50 border border-amber-800/70 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-amber-200"
             >
-              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
               <p className="leading-relaxed">{weatherBannerError}</p>
             </div>
           )}
@@ -988,7 +989,7 @@ export function RoutePlannerPage() {
         <div className="space-y-5">
           <form
             onSubmit={handleSubmit}
-            className="bg-white border border-slate-200 rounded-lg p-5 space-y-4"
+            className="bg-zinc-950 border border-zinc-800 rounded-lg p-5 space-y-4"
             noValidate
           >
             <LocationInput
@@ -1017,7 +1018,7 @@ export function RoutePlannerPage() {
                 type="button"
                 onClick={handleSwap}
                 disabled={isLoading || (!origin && !destination)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:text-zinc-50 hover:bg-zinc-900 rounded-md disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
               >
                 <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Swap</span>
@@ -1046,12 +1047,12 @@ export function RoutePlannerPage() {
             />
 
             {/* Required Truck Load Weight (lbs) for Phase 5 risk assessment */}
-            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+            <div className="pt-2 border-t border-zinc-800/80 space-y-1.5">
               <label
                 htmlFor="load-weight-input"
-                className="text-xs font-medium text-slate-700 flex items-center gap-1.5"
+                className="text-xs font-medium text-zinc-300 flex items-center gap-1.5"
               >
-                <Truck className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <Truck className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
                 <span>Truck Load Weight (lbs)</span>
                 <span className="text-red-600" aria-hidden="true">*</span>
               </label>
@@ -1073,32 +1074,32 @@ export function RoutePlannerPage() {
                 disabled={isLoading}
                 aria-invalid={Boolean(loadWeightError)}
                 aria-describedby={loadWeightError ? 'load-weight-error' : 'load-weight-helper'}
-                className="w-full h-9 px-3 text-xs font-mono text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                className="w-full h-9 px-3 text-xs font-mono text-zinc-50 bg-zinc-950 border border-zinc-700 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-zinc-900 disabled:text-zinc-400"
               />
               {loadWeightError && (
                 <div
                   id="load-weight-error"
                   role="alert"
-                  className="bg-red-50 border border-red-200 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-red-800"
+                  className="bg-red-950/50 border border-red-800/70 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-red-300"
                 >
-                  <AlertTriangle className="h-3.5 w-3.5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
                   <p className="leading-snug">{loadWeightError}</p>
                 </div>
               )}
-              <p id="load-weight-helper" className="text-[11px] text-slate-500">
+              <p id="load-weight-helper" className="text-[11px] text-zinc-400">
                 Actual cargo weight carried (not maximum payload capacity). Used for wind risk rules across all routes.
               </p>
             </div>
 
             {/* Checkpoint Interval Selector */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <span className="text-xs font-medium text-slate-700 block">
+            <div className="pt-2 border-t border-zinc-800/80 space-y-2">
+              <span className="text-xs font-medium text-zinc-300 block">
                 Checkpoint interval
               </span>
               <div
                 role="group"
                 aria-label="Checkpoint interval in miles"
-                className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md"
+                className="grid grid-cols-3 gap-1 p-1 bg-zinc-900 rounded-md"
               >
                 {CHECKPOINT_INTERVAL_OPTIONS.map((option) => (
                   <button
@@ -1108,8 +1109,8 @@ export function RoutePlannerPage() {
                     aria-pressed={intervalMiles === option}
                     className={`py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-blue-700 ${
                       intervalMiles === option
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-zinc-950 font-semibold shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-50'
                     }`}
                   >
                     {option} miles
@@ -1119,10 +1120,10 @@ export function RoutePlannerPage() {
             </div>
 
             {/* Optional Departure Date & Time for proportional ETA estimation */}
-            <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="pt-2 border-t border-zinc-800/80 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700 flex items-center gap-1.5">
-                  <CalendarClock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <CalendarClock className="h-3.5 w-3.5 text-zinc-400" aria-hidden="true" />
                   <span>Departure date &amp; time (optional)</span>
                 </span>
                 {(departureDate || departureTime) && (
@@ -1134,7 +1135,7 @@ export function RoutePlannerPage() {
                       setDepartureValidationError(null);
                     }}
                     disabled={isLoading}
-                    className="text-[11px] font-medium text-slate-500 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
+                    className="text-[11px] font-medium text-zinc-400 hover:text-zinc-50 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40"
                   >
                     Clear
                   </button>
@@ -1144,25 +1145,23 @@ export function RoutePlannerPage() {
                 <div className="space-y-1">
                   <label
                     htmlFor="departure-date-input"
-                    className="text-[11px] font-medium text-slate-600 block"
+                    className="text-[11px] font-medium text-zinc-400 block"
                   >
                     Departure date
                   </label>
-                  <input
+                  <DatePickerField
                     id="departure-date-input"
-                    type="date"
                     value={departureDate}
-                    onChange={(e) => setDepartureDate(e.target.value)}
+                    onChange={setDepartureDate}
                     disabled={isLoading}
-                    aria-invalid={Boolean(departureValidationError && !departureDate)}
-                    aria-describedby={departureValidationError ? 'departure-validation-error' : 'departure-helper-text'}
-                    className="w-full h-9 px-2.5 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                    ariaInvalid={Boolean(departureValidationError && !departureDate)}
+                    ariaDescribedBy={departureValidationError ? 'departure-validation-error' : 'departure-helper-text'}
                   />
                 </div>
                 <div className="space-y-1">
                   <label
                     htmlFor="departure-time-input"
-                    className="text-[11px] font-medium text-slate-600 block"
+                    className="text-[11px] font-medium text-zinc-400 block"
                   >
                     Departure time
                   </label>
@@ -1175,7 +1174,7 @@ export function RoutePlannerPage() {
                     disabled={isLoading}
                     aria-invalid={Boolean(departureValidationError && !departureTime)}
                     aria-describedby={departureValidationError ? 'departure-validation-error' : 'departure-helper-text'}
-                    className="w-full h-9 px-2.5 text-xs text-slate-900 bg-white border border-slate-300 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-slate-50 disabled:text-slate-500"
+                    className="w-full h-9 px-2.5 text-xs text-zinc-50 bg-zinc-950 border border-zinc-700 rounded-md focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700 disabled:bg-zinc-900 disabled:text-zinc-400"
                   />
                 </div>
               </div>
@@ -1183,13 +1182,13 @@ export function RoutePlannerPage() {
                 <div
                   id="departure-validation-error"
                   role="alert"
-                  className="bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-amber-900"
+                  className="bg-amber-950/50 border border-amber-800/70 rounded-md px-2.5 py-2 flex items-start gap-2 text-[11px] text-amber-200"
                 >
-                  <AlertTriangle className="h-3.5 w-3.5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
                   <p className="leading-snug">{departureValidationError}</p>
                 </div>
               )}
-              <p id="departure-helper-text" className="text-[11px] text-slate-500">
+              <p id="departure-helper-text" className="text-[11px] text-zinc-400">
                 Local timezone: <span className="font-mono">{localOffsetLabel}</span>. Required to estimate checkpoint ETAs and match hourly weather.
               </p>
             </div>
@@ -1197,7 +1196,7 @@ export function RoutePlannerPage() {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 text-sm font-medium text-zinc-950 bg-white rounded-md hover:bg-zinc-200 disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
             >
               {isLoading ? (
                 <>
@@ -1217,9 +1216,9 @@ export function RoutePlannerPage() {
           {errorMessage && (
             <div
               role="alert"
-              className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-800"
+              className="bg-red-950/50 border border-red-800/70 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-300"
             >
-              <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
               <p className="leading-relaxed">{errorMessage}</p>
             </div>
           )}
@@ -1228,9 +1227,9 @@ export function RoutePlannerPage() {
           {checkpointError && (
             <div
               role="alert"
-              className="bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-800"
+              className="bg-red-950/50 border border-red-800/70 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-red-300"
             >
-              <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" aria-hidden="true" />
               <p className="leading-relaxed">{checkpointError}</p>
             </div>
           )}
@@ -1242,13 +1241,13 @@ export function RoutePlannerPage() {
               <div
                 className={`rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs border ${
                   departureState.status === 'valid'
-                    ? 'bg-slate-50 border-slate-200 text-slate-600'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    ? 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                    : 'bg-amber-950/50 border-amber-800/70 text-amber-200'
                 }`}
               >
                 <Info
                   className={`h-4 w-4 shrink-0 mt-0.5 ${
-                    departureState.status === 'valid' ? 'text-slate-500' : 'text-amber-700'
+                    departureState.status === 'valid' ? 'text-zinc-400' : 'text-amber-400'
                   }`}
                   aria-hidden="true"
                 />
@@ -1259,9 +1258,9 @@ export function RoutePlannerPage() {
             hasSearched &&
             !isLoading &&
             !errorMessage && (
-              <div className="bg-white border border-slate-200 rounded-lg p-5 text-center space-y-1">
-                <p className="text-sm font-medium text-slate-900">No routes found</p>
-                <p className="text-xs text-slate-500">
+              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-5 text-center space-y-1">
+                <p className="text-sm font-medium text-zinc-50">No routes found</p>
+                <p className="text-xs text-zinc-400">
                   Google Routes API returned no driving paths between these two locations.
                 </p>
               </div>
@@ -1269,8 +1268,8 @@ export function RoutePlannerPage() {
           )}
 
           {/* Truck routing limitation notice */}
-          <div className="bg-slate-100/80 border border-slate-200 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-slate-600">
-            <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="bg-zinc-900/80 border border-zinc-800 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs text-zinc-400">
+            <Info className="h-4 w-4 text-zinc-400 shrink-0 mt-0.5" aria-hidden="true" />
             <p className="leading-relaxed">{notice}</p>
           </div>
         </div>
@@ -1308,9 +1307,9 @@ export function RoutePlannerPage() {
               onSelectCheckpoint={setSelectedCheckpoint}
             />
           ) : (
-            <div className="w-full h-[460px] lg:h-[600px] rounded-lg border border-slate-200 bg-white flex flex-col items-center justify-center px-6 text-center space-y-2">
-              <p className="text-sm font-semibold text-slate-900">Google Map key not configured</p>
-              <p className="text-xs text-slate-500 max-w-md leading-relaxed">
+            <div className="w-full h-[460px] lg:h-[600px] rounded-lg border border-zinc-800 bg-zinc-950 flex flex-col items-center justify-center px-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-zinc-50">Google Map key not configured</p>
+              <p className="text-xs text-zinc-400 max-w-md leading-relaxed">
                 Set a browser-restricted <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span>{' '}
                 with Maps JavaScript API enabled in <span className="font-mono">frontend/.env</span>{' '}
                 to render the interactive map, route polylines, and checkpoint markers.
@@ -1367,10 +1366,10 @@ export function RoutePlannerPage() {
 
           {/* Compact marker legend when checkpoints are visible */}
           {selectedRouteCheckpoints.length > 0 && (
-            <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
               <div className="flex flex-wrap items-center gap-4">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-slate-900" aria-hidden="true" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-zinc-100" aria-hidden="true" />
                   <span>START (A)</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -1390,13 +1389,13 @@ export function RoutePlannerPage() {
                   <span>DESTINATION (B)</span>
                 </span>
               </div>
-              <span className="text-slate-500">Click any marker for details</span>
+              <span className="text-zinc-400">Click any marker for details</span>
             </div>
           )}
 
           {/* Risk level legend (always uses text labels alongside color swatches) */}
-          <div className="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
-            <span className="font-semibold text-slate-700">Risk levels:</span>
+          <div className="bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-zinc-400">
+            <span className="font-semibold text-zinc-300">Risk levels:</span>
             {RISK_LEGEND_ITEMS.map((item) => (
               <span key={item.level} className="inline-flex items-center gap-1.5 whitespace-nowrap">
                 <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${item.swatch}`} aria-hidden="true" />

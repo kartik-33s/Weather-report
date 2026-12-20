@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
 import { RouteEligibilityBadge } from '@/src/components/RouteEligibilityBadge';
+import { BorderBeam } from '@/src/components/ui/border-beam';
 import GlassCard, {
   type GlassCardSection,
   type GlassCardStat,
@@ -337,34 +338,52 @@ export function RouteCard({
     });
   }
 
+  const beamColors = isRecommended
+    ? { from: '#059669', to: '#6ee7b7' }
+    : isInformationalAlternative
+      ? { from: '#dc2626', to: '#fca5a5' }
+      : isSelected
+        ? { from: '#1d4ed8', to: '#38bdf8' }
+        : { from: '#475569', to: '#94a3b8' };
+
   return (
     <div className="space-y-2">
-      <ReadingMorphCard
-        title={`Route ${index + 1}`}
-        author={subtitle}
-        synopsis={synopsis}
-        stats={stats}
-        scenes={scenes}
-        resumeLabel={isSelected ? 'Selected' : 'Select'}
-        onResume={() => onSelect(route.route_id)}
-        selected={isSelected}
-        accentColor={isRecommended ? '#047857' : color}
-        badge={badge}
-        badgeTone={badgeTone}
-        roleDescription={`route ${index + 1} suggestion card`}
-        width="100%"
-        height="390px"
-        fontHref={null}
-      />
+      <BorderBeam
+        className="w-full rounded-[24px] shadow-sm"
+        borderWidth={2}
+        duration={isRecommended || isSelected ? 5 : 8}
+        delay={index * 0.7}
+        colorFrom={beamColors.from}
+        colorTo={beamColors.to}
+        trackColor={isRecommended ? 'rgba(16, 185, 129, 0.25)' : isSelected ? 'rgba(29, 78, 216, 0.25)' : 'rgba(148, 163, 184, 0.25)'}
+      >
+        <ReadingMorphCard
+          title={`Route ${index + 1}`}
+          author={subtitle}
+          synopsis={synopsis}
+          stats={stats}
+          scenes={scenes}
+          resumeLabel={isSelected ? 'Selected' : 'Select'}
+          onResume={() => onSelect(route.route_id)}
+          selected={isSelected}
+          accentColor={isRecommended ? '#047857' : color}
+          badge={badge}
+          badgeTone={badgeTone}
+          roleDescription={`route ${index + 1} suggestion card`}
+          width="100%"
+          height="390px"
+          fontHref={null}
+        />
+      </BorderBeam>
 
       {hasMetaRow && (
         <div
           className={`rounded-xl border px-3 py-2 text-xs transition-colors ${
             isRecommended
-              ? 'bg-emerald-50/50 border-emerald-200'
+              ? 'bg-emerald-950/50 border-emerald-800/70'
               : isSelected
-                ? 'bg-blue-50/40 border-blue-200'
-                : 'bg-white border-slate-200'
+                ? 'bg-blue-950/40 border-blue-800/70'
+                : 'bg-zinc-950 border-zinc-800'
           }`}
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -377,7 +396,7 @@ export function RouteCard({
               {eligibility ? (
                 <RouteEligibilityBadge status={eligibility} />
               ) : (
-                <span className="text-[11px] font-medium text-slate-600 truncate">
+                <span className="text-[11px] font-medium text-zinc-400 truncate">
                   {isLoadingWeather || isLoadingRisk
                     ? 'Evaluating weather & risk…'
                     : hasErrorState
@@ -390,7 +409,7 @@ export function RouteCard({
             <button
               type="button"
               onClick={() => setShowDetails(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-zinc-200 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
             >
               <Eye className="h-3 w-3" aria-hidden="true" />
               <span>View details</span>
@@ -402,7 +421,7 @@ export function RouteCard({
       {/* Floating GlassCard overlay when clicking "View details" */}
       {showDetails && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 sm:p-6 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-6 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label={`Route ${index + 1} details`}
@@ -412,27 +431,36 @@ export function RouteCard({
             }
           }}
         >
-          <GlassCard
-            title={`Route ${index + 1}`}
-            subtitle={route.summary || 'Google Routes API driving corridor'}
-            statusLabel={badge}
-            statusTone={badgeTone}
-            emblem={
-              isRecommended
-                ? 'recommended'
-                : isInformationalAlternative
-                  ? 'warning'
-                  : 'route'
-            }
-            stats={glassStats}
-            sections={glassSections}
-            primaryActionLabel={isSelected ? 'Selected on map' : 'Select route'}
-            onPrimaryAction={() => {
-              onSelect(route.route_id);
-              setShowDetails(false);
-            }}
-            onClose={() => setShowDetails(false)}
-          />
+          <BorderBeam
+            className="w-full max-w-[434px] rounded-[42px] shadow-2xl"
+            borderWidth={2}
+            duration={5.5}
+            colorFrom={beamColors.from}
+            colorTo={beamColors.to}
+            trackColor="rgba(255, 255, 255, 0.14)"
+          >
+            <GlassCard
+              title={`Route ${index + 1}`}
+              subtitle={route.summary || 'Google Routes API driving corridor'}
+              statusLabel={badge}
+              statusTone={badgeTone}
+              emblem={
+                isRecommended
+                  ? 'recommended'
+                  : isInformationalAlternative
+                    ? 'warning'
+                    : 'route'
+              }
+              stats={glassStats}
+              sections={glassSections}
+              primaryActionLabel={isSelected ? 'Selected on map' : 'Select route'}
+              onPrimaryAction={() => {
+                onSelect(route.route_id);
+                setShowDetails(false);
+              }}
+              onClose={() => setShowDetails(false)}
+            />
+          </BorderBeam>
         </div>
       )}
     </div>

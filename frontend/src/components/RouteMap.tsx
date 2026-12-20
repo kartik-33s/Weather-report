@@ -269,7 +269,7 @@ export function RouteMap({
   const destinationPos = selectedRoute?.destination_location ?? null;
 
   return (
-    <div className="w-full h-[460px] lg:h-[600px] rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
+    <div className="w-full h-[460px] lg:h-[600px] rounded-lg overflow-hidden border border-zinc-800 bg-zinc-900">
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={DEFAULT_CENTER}
@@ -352,7 +352,7 @@ export function RouteMap({
                 <div
                   className={`rounded-full border-2 shadow-sm flex items-center justify-center transition-transform ${
                     isActive
-                      ? 'h-5 w-5 border-slate-900 scale-110'
+                      ? 'h-5 w-5 border-blue-600 scale-110'
                       : 'h-3.5 w-3.5 border-white hover:scale-125'
                   }`}
                   style={{ backgroundColor: isActive ? '#FFFFFF' : dotColor }}

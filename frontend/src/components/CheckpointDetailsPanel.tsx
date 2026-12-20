@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Clock, Compass, Flag, MapPin, Navigation, X } from 'lucide-react';
 import { RiskBreakdown } from '@/components/RiskBreakdown';
+import { BorderBeam } from '@/components/ui/border-beam';
 import { InteractiveProductCard } from '@/components/ui/card-7';
 import { WeatherDetailsPanel } from '@/components/WeatherDetailsPanel';
 import type { CheckpointItem } from '@/types/checkpoints';
@@ -55,8 +56,8 @@ function formatCompactTime(isoString: string | null): string {
 }
 
 const TYPE_STYLES: Record<CheckpointItem['checkpoint_type'], string> = {
-  START: 'bg-slate-900 text-white',
-  INTERMEDIATE: 'bg-slate-100 text-slate-800 border border-slate-200',
+  START: 'bg-white text-zinc-950',
+  INTERMEDIATE: 'bg-zinc-900 text-zinc-200 border border-zinc-800',
   DESTINATION: 'bg-red-600 text-white',
 };
 
@@ -171,7 +172,7 @@ export function CheckpointDetailsPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 sm:p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-6 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Checkpoint #${checkpoint.sequence_number} details`}
@@ -181,10 +182,10 @@ export function CheckpointDetailsPanel({
         }
       }}
     >
-      <section className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 sm:p-6 space-y-4">
+      <section className="w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-2xl shadow-2xl p-4 sm:p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="h-8 w-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center shrink-0">
+            <span className="h-8 w-8 rounded-lg bg-zinc-900 text-zinc-300 inline-flex items-center justify-center shrink-0">
               {checkpoint.checkpoint_type === 'DESTINATION' ? (
                 <Flag className="h-4 w-4" aria-hidden="true" />
               ) : (
@@ -193,7 +194,7 @@ export function CheckpointDetailsPanel({
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-semibold text-slate-900">
+                <h3 className="text-base font-semibold text-zinc-50">
                   Checkpoint #{checkpoint.sequence_number}
                 </h3>
                 <span
@@ -202,7 +203,7 @@ export function CheckpointDetailsPanel({
                   {checkpoint.checkpoint_type}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 font-mono truncate">
+              <p className="text-xs text-zinc-400 font-mono truncate">
                 Route {routeIndex + 1} · {checkpoint.checkpoint_id}
               </p>
             </div>
@@ -212,7 +213,7 @@ export function CheckpointDetailsPanel({
             type="button"
             onClick={onClose}
             aria-label="Close checkpoint details"
-            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            className="p-1.5 text-zinc-400 hover:text-zinc-50 hover:bg-zinc-900 rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -220,18 +221,47 @@ export function CheckpointDetailsPanel({
 
         <div className="grid grid-cols-1 md:grid-cols-[276px_minmax(0,1fr)] gap-5 items-start">
           <div className="flex justify-center md:justify-start">
-            <InteractiveProductCard
-              imageUrl={sceneUrl}
-              logoIcon={cardIcon}
-              title={`Checkpoint #${checkpoint.sequence_number}`}
-              description={descriptionParts.join(' · ')}
-              price={pillLabel}
-              pillTone={pillTone}
-              metaItems={cardMeta}
-              activeDotIndex={dotIndex}
-              totalDots={totalDots}
-              className="max-w-[276px]"
-            />
+            <BorderBeam
+              className="w-full max-w-[280px] rounded-[26px] shadow-xl"
+              borderWidth={2}
+              duration={5.5}
+              colorFrom={
+                pillTone === 'emerald'
+                  ? '#059669'
+                  : pillTone === 'amber'
+                    ? '#d97706'
+                    : pillTone === 'orange'
+                      ? '#ea580c'
+                      : pillTone === 'red'
+                        ? '#dc2626'
+                        : '#1d4ed8'
+              }
+              colorTo={
+                pillTone === 'emerald'
+                  ? '#6ee7b7'
+                  : pillTone === 'amber'
+                    ? '#fde68a'
+                    : pillTone === 'orange'
+                      ? '#fdba74'
+                      : pillTone === 'red'
+                        ? '#fca5a5'
+                        : '#38bdf8'
+              }
+              trackColor="rgba(148, 163, 184, 0.25)"
+            >
+              <InteractiveProductCard
+                imageUrl={sceneUrl}
+                logoIcon={cardIcon}
+                title={`Checkpoint #${checkpoint.sequence_number}`}
+                description={descriptionParts.join(' · ')}
+                price={pillLabel}
+                pillTone={pillTone}
+                metaItems={cardMeta}
+                activeDotIndex={dotIndex}
+                totalDots={totalDots}
+                className="max-w-full"
+              />
+            </BorderBeam>
           </div>
 
           <div className="min-w-0 space-y-3">
@@ -241,33 +271,33 @@ export function CheckpointDetailsPanel({
               }`}
             >
               <div className="space-y-0.5">
-                <dt className="text-slate-500 flex items-center gap-1">
+                <dt className="text-zinc-400 flex items-center gap-1">
                   <Compass className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Coordinates</span>
                 </dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                <dd className="font-mono font-medium text-zinc-50 tabular-nums">
                   {checkpoint.latitude.toFixed(5)}, {checkpoint.longitude.toFixed(5)}
                 </dd>
               </div>
 
               <div className="space-y-0.5">
-                <dt className="text-slate-500">Distance from origin</dt>
-                <dd className="font-mono font-medium text-slate-900 tabular-nums">
+                <dt className="text-zinc-400">Distance from origin</dt>
+                <dd className="font-mono font-medium text-zinc-50 tabular-nums">
                   {checkpoint.distance_from_origin_miles.toFixed(2)} mi{' '}
-                  <span className="text-slate-500 font-normal">
+                  <span className="text-zinc-400 font-normal">
                     ({checkpoint.distance_from_origin_km.toFixed(2)} km)
                   </span>
                 </dd>
               </div>
 
               <div className="space-y-0.5">
-                <dt className="text-slate-500 flex items-center gap-1">
+                <dt className="text-zinc-400 flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Estimated arrival</span>
                 </dt>
                 <dd
                   className={`font-medium tabular-nums ${
-                    checkpoint.estimated_arrival_time ? 'text-slate-900' : 'text-amber-700'
+                    checkpoint.estimated_arrival_time ? 'text-zinc-50' : 'text-amber-400'
                   }`}
                 >
                   {formatArrivalDisplay(checkpoint.estimated_arrival_time)}
@@ -276,13 +306,13 @@ export function CheckpointDetailsPanel({
 
               {forecastTimeViewed && (
                 <div className="space-y-0.5">
-                  <dt className="text-slate-500 flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                  <dt className="text-zinc-400 flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5 text-blue-400" aria-hidden="true" />
                     <span>
                       Forecast viewed{forecastOffsetHours !== null ? ` (+${forecastOffsetHours}h)` : ''}
                     </span>
                   </dt>
-                  <dd className="font-medium text-blue-900 tabular-nums">
+                  <dd className="font-medium text-blue-200 tabular-nums">
                     {formatArrivalDisplay(forecastTimeViewed)}
                   </dd>
                 </div>

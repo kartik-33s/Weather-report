@@ -25,29 +25,29 @@ export function RecommendationExplanation({ recommendation }: RecommendationExpl
     : null;
 
   return (
-    <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3 text-xs">
+    <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-3 text-xs">
       <div className="flex items-start gap-2">
-        <Info className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
+        <Info className="h-4 w-4 text-zinc-400 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="space-y-1.5 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="font-semibold text-slate-900">Why this outcome was determined</h3>
+            <h3 className="font-semibold text-zinc-50">Why this outcome was determined</h3>
             {decidingLabel && (
-              <span className="text-[10px] font-medium text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded">
+              <span className="text-[10px] font-medium text-zinc-300 bg-zinc-950 border border-zinc-800 px-2 py-0.5 rounded">
                 Deciding criterion: {decidingLabel}
               </span>
             )}
           </div>
-          <p className="text-slate-700 leading-relaxed">{recommendation.explanation}</p>
+          <p className="text-zinc-300 leading-relaxed">{recommendation.explanation}</p>
         </div>
       </div>
 
       {nonWinningRoutes.length > 0 && (
-        <div className="pt-2 border-t border-slate-200 space-y-1.5">
-          <p className="text-[11px] font-semibold text-slate-700">Other routes</p>
-          <ul className="space-y-1 text-[11px] text-slate-600">
+        <div className="pt-2 border-t border-zinc-800 space-y-1.5">
+          <p className="text-[11px] font-semibold text-zinc-300">Other routes</p>
+          <ul className="space-y-1 text-[11px] text-zinc-400">
             {nonWinningRoutes.map((route) => (
               <li key={route.route_id} className="leading-snug">
-                <span className="font-semibold text-slate-800">Route {route.route_order}:</span>{' '}
+                <span className="font-semibold text-zinc-200">Route {route.route_order}:</span>{' '}
                 {route.comparison_note ??
                   route.eligibility_reasons[0] ??
                   'Did not outrank the selected route.'}
@@ -57,7 +57,7 @@ export function RecommendationExplanation({ recommendation }: RecommendationExpl
         </div>
       )}
 
-      <p className="text-[10px] text-slate-500 pt-1 border-t border-slate-200/70">
+      <p className="text-[10px] text-zinc-400 pt-1 border-t border-zinc-800/70">
         {recommendation.disclaimer}
       </p>
     </div>

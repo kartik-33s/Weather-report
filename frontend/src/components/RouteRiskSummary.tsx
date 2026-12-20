@@ -17,7 +17,7 @@ export function RouteRiskSummary({
 }: RouteRiskSummaryProps) {
   if (isLoading) {
     return (
-      <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex items-center gap-2 text-[11px] text-slate-500">
+      <div className="mt-2.5 pt-2.5 border-t border-zinc-800/80 flex items-center gap-2 text-[11px] text-zinc-400">
         <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
         <span>Assessing route weather risk…</span>
       </div>
@@ -26,15 +26,15 @@ export function RouteRiskSummary({
 
   if (errorMessage) {
     return (
-      <div className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-1">
+      <div className="mt-2.5 pt-2.5 border-t border-zinc-800/80 space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500 flex items-center gap-1">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-zinc-400 flex items-center gap-1">
             <ShieldAlert className="h-3 w-3" aria-hidden="true" />
             <span>Risk summary</span>
           </span>
           <RiskLevelBadge level="unavailable" />
         </div>
-        <p className="text-[11px] text-amber-800 leading-snug">{errorMessage}</p>
+        <p className="text-[11px] text-amber-300 leading-snug">{errorMessage}</p>
       </div>
     );
   }
@@ -57,10 +57,10 @@ export function RouteRiskSummary({
   return (
     <div
       aria-label={`Route ${routeIndex + 1} risk summary`}
-      className="mt-2.5 pt-2.5 border-t border-slate-100 space-y-2 text-[11px]"
+      className="mt-2.5 pt-2.5 border-t border-zinc-800/80 space-y-2 text-[11px]"
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-600 flex items-center gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 flex items-center gap-1">
           <ShieldAlert className="h-3 w-3" aria-hidden="true" />
           <span>Risk summary</span>
         </span>
@@ -69,20 +69,20 @@ export function RouteRiskSummary({
 
       <div className="grid grid-cols-2 gap-x-3 gap-y-1">
         {rows.map((row) => (
-          <div key={row.label} className="flex items-center justify-between gap-1 text-slate-700">
+          <div key={row.label} className="flex items-center justify-between gap-1 text-zinc-300">
             <span className="inline-flex items-center gap-1.5 min-w-0">
               <span className={`h-2 w-2 rounded-full shrink-0 ${row.dot}`} aria-hidden="true" />
               <span className="truncate">{row.label}</span>
             </span>
-            <span className="font-mono tabular-nums text-slate-900 whitespace-nowrap">
+            <span className="font-mono tabular-nums text-zinc-50 whitespace-nowrap">
               {row.count}
-              <span className="text-slate-400 font-normal"> · {row.miles.toFixed(1)} mi</span>
+              <span className="text-zinc-500 font-normal"> · {row.miles.toFixed(1)} mi</span>
             </span>
           </div>
         ))}
       </div>
 
-      <p className="text-[10px] text-slate-500 leading-snug">
+      <p className="text-[10px] text-zinc-400 leading-snug">
         {summary.assessed_checkpoints}/{summary.total_checkpoints} assessed
         {summary.partial_checkpoints > 0 ? ` (${summary.partial_checkpoints} partial)` : ''} ·
         Estimated risk-exposure distance ({summary.total_distance_miles.toFixed(1)} mi).
