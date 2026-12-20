@@ -9,7 +9,11 @@ caches responses per coordinate grid cell, and isolates per-checkpoint failures.
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from django.conf import settings
@@ -21,11 +25,19 @@ from apps.weather.services.weatherapi_client import (
     fetch_forecast,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_CACHE_TTL_SECONDS = 1800
 DEFAULT_MAX_FORECAST_DAYS = 14
+DEFAULT_GRID_PRECISION = 1  # ~11 km grid cell reduces redundant highway calls
+DEFAULT_MAX_WORKERS = 6
 MAX_MATCH_DELTA_SECONDS = 3600
 MIN_FORECAST_OFFSET_HOURS = 0
 MAX_FORECAST_OFFSET_HOURS = 48
+
+# Singleflight registry to coalesce concurrent upstream fetches for the same cell+days key.
+_inflight_lock = threading.Lock()
+_inflight_events: Dict[str, threading.Event] = {}
 
 
 def _safe_float(value: Any) -> Optional[float]:
@@ -58,9 +70,35 @@ def _normalize_icon_url(raw_icon: Any) -> Optional[str]:
     return icon
 
 
-def _cache_key(lat: float, lng: float, days: int) -> str:
-    """Build a stable cache key rounded to ~1.1 km coordinate precision."""
-    return f"weatherapi:v1:forecast:{round(lat, 2):.2f}:{round(lng, 2):.2f}:d{days}"
+def _get_grid_precision() -> int:
+    """Return configured coordinate rounding decimals clamped to [0, 3]."""
+    raw = getattr(settings, "WEATHERAPI_GRID_PRECISION", DEFAULT_GRID_PRECISION)
+    try:
+        return max(0, min(3, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_GRID_PRECISION
+
+
+def _get_max_workers() -> int:
+    """Return bounded concurrency limit for WeatherAPI upstream fetches."""
+    raw = getattr(settings, "WEATHERAPI_MAX_WORKERS", DEFAULT_MAX_WORKERS)
+    try:
+        return max(1, min(10, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_WORKERS
+
+
+def _grid_cell(lat: float, lng: float, precision: Optional[int] = None) -> Tuple[float, float]:
+    """Round coordinates to the configured WeatherAPI grid cell."""
+    digits = _get_grid_precision() if precision is None else precision
+    return (round(float(lat), digits), round(float(lng), digits))
+
+
+def _cache_key(lat: float, lng: float, days: int, precision: Optional[int] = None) -> str:
+    """Build a stable cache key aligned to the configured coordinate grid precision."""
+    digits = _get_grid_precision() if precision is None else precision
+    cell_lat, cell_lng = _grid_cell(lat, lng, precision=digits)
+    return f"weatherapi:v1:p{digits}:forecast:{cell_lat:.{digits}f}:{cell_lng:.{digits}f}:d{days}"
 
 
 def _required_forecast_days(
@@ -247,6 +285,7 @@ def _lookup_cached_forecast(
     lng: float,
     min_days: int,
     local_cache: Dict[str, Dict[str, Any]],
+    precision: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Reuse a cached WeatherAPI forecast covering at least `min_days` for the cell.
@@ -255,7 +294,7 @@ def _lookup_cached_forecast(
     upstream requests when a sufficient multi-day payload is already cached.
     """
     for candidate_days in range(min_days, 15):
-        key = _cache_key(lat, lng, candidate_days)
+        key = _cache_key(lat, lng, candidate_days, precision=precision)
         if key in local_cache:
             return local_cache[key]
         cached_payload = cache.get(key)
@@ -271,21 +310,135 @@ def _fetch_forecast_cached(
     days: int,
     local_cache: Dict[str, Dict[str, Any]],
     cache_ttl_seconds: int,
+    precision: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], bool]:
     """
-    Fetch WeatherAPI forecast using in-request dedup + Django cache backend.
+    Fetch WeatherAPI forecast using in-request dedup, Django cache, and singleflight coalescing.
 
     Returns (payload, was_cache_hit).
     """
-    cached_payload = _lookup_cached_forecast(lat, lng, days, local_cache)
+    cached_payload = _lookup_cached_forecast(lat, lng, days, local_cache, precision=precision)
     if cached_payload is not None:
         return cached_payload, True
 
-    key = _cache_key(lat, lng, days)
-    payload = fetch_forecast(latitude=lat, longitude=lng, days=days)
-    local_cache[key] = payload
-    cache.set(key, payload, timeout=cache_ttl_seconds)
-    return payload, False
+    key = _cache_key(lat, lng, days, precision=precision)
+    is_leader = False
+    with _inflight_lock:
+        existing_event = _inflight_events.get(key)
+        if existing_event is None:
+            existing_event = threading.Event()
+            _inflight_events[key] = existing_event
+            is_leader = True
+
+    if not is_leader:
+        existing_event.wait(timeout=30.0)
+        cached_after_wait = _lookup_cached_forecast(lat, lng, days, local_cache, precision=precision)
+        if cached_after_wait is not None:
+            return cached_after_wait, True
+
+    try:
+        payload = fetch_forecast(latitude=lat, longitude=lng, days=days)
+        local_cache[key] = payload
+        cache.set(key, payload, timeout=cache_ttl_seconds)
+        return payload, False
+    finally:
+        if is_leader:
+            with _inflight_lock:
+                event = _inflight_events.pop(key, None)
+                if event is not None:
+                    event.set()
+
+
+def _prefetch_cells_concurrently(
+    tasks: Dict[Tuple[float, float], Tuple[float, float, int]],
+    local_cache: Dict[str, Dict[str, Any]],
+    cache_ttl_seconds: int,
+    precision: int,
+    max_workers: int,
+) -> Tuple[Dict[Tuple[float, float], Dict[str, Any]], Dict[Tuple[float, float], WeatherApiClientError], int, int]:
+    """
+    Resolve unique coordinate grid cells concurrently with bounded workers.
+
+    Aborts scheduling further cells immediately if a fatal error (invalid key,
+    access denied, or 429 rate limit) occurs so quota is not wasted.
+    """
+    payloads: Dict[Tuple[float, float], Dict[str, Any]] = {}
+    errors: Dict[Tuple[float, float], WeatherApiClientError] = {}
+    cache_hits = 0
+    upstream_calls = 0
+    missing_cells: List[Tuple[Tuple[float, float], float, float, int]] = []
+
+    for cell, (lat, lng, req_days) in tasks.items():
+        cached_payload = _lookup_cached_forecast(lat, lng, req_days, local_cache, precision=precision)
+        if cached_payload is not None:
+            payloads[cell] = cached_payload
+            cache_hits += 1
+        else:
+            missing_cells.append((cell, lat, lng, req_days))
+
+    if not missing_cells:
+        return payloads, errors, cache_hits, upstream_calls
+
+    worker_count = min(max_workers, len(missing_cells))
+    if worker_count <= 1:
+        for cell, lat, lng, req_days in missing_cells:
+            try:
+                payload, was_hit = _fetch_forecast_cached(
+                    lat=lat,
+                    lng=lng,
+                    days=req_days,
+                    local_cache=local_cache,
+                    cache_ttl_seconds=cache_ttl_seconds,
+                    precision=precision,
+                )
+                payloads[cell] = payload
+                if was_hit:
+                    cache_hits += 1
+                else:
+                    upstream_calls += 1
+            except WeatherApiClientError as exc:
+                if exc.is_fatal:
+                    raise
+                errors[cell] = exc
+        return payloads, errors, cache_hits, upstream_calls
+
+    fatal_error: Optional[WeatherApiClientError] = None
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        future_to_cell = {
+            executor.submit(
+                _fetch_forecast_cached,
+                lat,
+                lng,
+                req_days,
+                {},
+                cache_ttl_seconds,
+                precision,
+            ): (cell, lat, lng, req_days)
+            for cell, lat, lng, req_days in missing_cells
+        }
+        for future in as_completed(future_to_cell):
+            cell, lat, lng, req_days = future_to_cell[future]
+            try:
+                payload, was_hit = future.result()
+                payloads[cell] = payload
+                local_cache[_cache_key(lat, lng, req_days, precision=precision)] = payload
+                if was_hit:
+                    cache_hits += 1
+                else:
+                    upstream_calls += 1
+            except WeatherApiClientError as exc:
+                if exc.is_fatal:
+                    if fatal_error is None:
+                        fatal_error = exc
+                    for pending in future_to_cell:
+                        pending.cancel()
+                else:
+                    errors[cell] = exc
+
+    if fatal_error is not None:
+        raise fatal_error
+
+    return payloads, errors, cache_hits, upstream_calls
 
 
 def get_route_weather(
@@ -315,8 +468,13 @@ def get_route_weather(
         int(getattr(settings, "WEATHERAPI_CACHE_TTL_SECONDS", DEFAULT_CACHE_TTL_SECONDS)),
     )
 
+    started = time.monotonic()
+    precision = _get_grid_precision()
+    max_workers = _get_max_workers()
+
     # First pass: plan required forecast horizon per coordinate grid cell to minimize calls.
     planned_days_by_cell: Dict[Tuple[float, float], int] = {}
+    representative_coords_by_cell: Dict[Tuple[float, float], Tuple[float, float]] = {}
     checkpoint_plans: List[Tuple[Dict[str, Any], Optional[int], Optional[str]]] = []
 
     for cp in checkpoints:
@@ -330,10 +488,29 @@ def get_route_weather(
         )
         checkpoint_plans.append((cp, days_needed, unavailable_reason))
         if days_needed is not None:
-            cell = (round(float(cp["latitude"]), 2), round(float(cp["longitude"]), 2))
+            lat = float(cp["latitude"])
+            lng = float(cp["longitude"])
+            cell = _grid_cell(lat, lng, precision=precision)
             planned_days_by_cell[cell] = max(planned_days_by_cell.get(cell, 1), days_needed)
+            representative_coords_by_cell.setdefault(cell, (lat, lng))
 
     local_cache: Dict[str, Dict[str, Any]] = {}
+    cell_tasks: Dict[Tuple[float, float], Tuple[float, float, int]] = {
+        cell: (
+            representative_coords_by_cell[cell][0],
+            representative_coords_by_cell[cell][1],
+            req_days,
+        )
+        for cell, req_days in planned_days_by_cell.items()
+    }
+    payloads_by_cell, errors_by_cell, cache_hits, upstream_calls = _prefetch_cells_concurrently(
+        tasks=cell_tasks,
+        local_cache=local_cache,
+        cache_ttl_seconds=cache_ttl_seconds,
+        precision=precision,
+        max_workers=max_workers,
+    )
+
     results: List[Dict[str, Any]] = []
 
     for cp, days_needed, unavailable_reason in checkpoint_plans:
@@ -368,31 +545,21 @@ def get_route_weather(
             )
             continue
 
-        cell = (round(float(cp["latitude"]), 2), round(float(cp["longitude"]), 2))
-        request_days = planned_days_by_cell.get(cell, days_needed)
-
-        try:
-            payload, _ = _fetch_forecast_cached(
-                lat=float(cp["latitude"]),
-                lng=float(cp["longitude"]),
-                days=request_days,
-                local_cache=local_cache,
-                cache_ttl_seconds=cache_ttl_seconds,
-            )
-        except WeatherApiClientError as exc:
-            if exc.is_fatal:
-                raise
+        cell = _grid_cell(float(cp["latitude"]), float(cp["longitude"]), precision=precision)
+        cell_error = errors_by_cell.get(cell)
+        if cell_error is not None:
             results.append(
                 {
                     **base_entry,
                     "weather_status": "api_error",
                     "weather": None,
-                    "message": exc.message,
+                    "message": cell_error.message,
                 }
             )
             continue
 
-        matched_hour = match_forecast_hour(payload, arrival_dt)
+        payload = payloads_by_cell.get(cell)
+        matched_hour = match_forecast_hour(payload, arrival_dt) if isinstance(payload, dict) else None
         if matched_hour is None:
             results.append(
                 {
@@ -412,6 +579,17 @@ def get_route_weather(
                 "message": None,
             }
         )
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    logger.info(
+        "Route weather resolved (route_id=%s, checkpoints=%s, unique_cells=%s, cache_hits=%s, upstream_calls=%s, elapsed_ms=%s)",
+        route_id,
+        len(checkpoints),
+        len(cell_tasks),
+        cache_hits,
+        upstream_calls,
+        elapsed_ms,
+    )
 
     return {
         "route_id": route_id,
@@ -475,10 +653,36 @@ def get_route_forecast(
             if max_possible_delta >= 0:
                 prefetch_days = max(days_needed, min(max_forecast_days, max_possible_delta + 1))
 
+    started = time.monotonic()
+    precision = _get_grid_precision()
+    max_workers = _get_max_workers()
+
     local_cache: Dict[str, Dict[str, Any]] = {}
     results: List[Dict[str, Any]] = []
     cache_hits = 0
     upstream_calls = 0
+
+    payloads_by_cell: Dict[Tuple[float, float], Dict[str, Any]] = {}
+    errors_by_cell: Dict[Tuple[float, float], WeatherApiClientError] = {}
+
+    if days_needed is not None and prefetch_days is not None:
+        cell_tasks: Dict[Tuple[float, float], Tuple[float, float, int]] = {}
+        for cp in checkpoints:
+            lat = float(cp["latitude"])
+            lng = float(cp["longitude"])
+            cell = _grid_cell(lat, lng, precision=precision)
+            cell_tasks.setdefault(cell, (lat, lng, prefetch_days))
+
+        payloads_by_cell, errors_by_cell, cell_hits, upstream_calls = _prefetch_cells_concurrently(
+            tasks=cell_tasks,
+            local_cache=local_cache,
+            cache_ttl_seconds=cache_ttl_seconds,
+            precision=precision,
+            max_workers=max_workers,
+        )
+        # Count per-checkpoint cache hits (including checkpoints sharing a newly fetched cell).
+        reused_within_request = len(checkpoints) - len(cell_tasks)
+        cache_hits = cell_hits + max(0, reused_within_request)
 
     for cp in checkpoints:
         arrival_dt: Optional[datetime] = cp.get("estimated_arrival_time")
@@ -503,32 +707,21 @@ def get_route_forecast(
             )
             continue
 
-        try:
-            payload, was_hit = _fetch_forecast_cached(
-                lat=float(cp["latitude"]),
-                lng=float(cp["longitude"]),
-                days=prefetch_days,
-                local_cache=local_cache,
-                cache_ttl_seconds=cache_ttl_seconds,
-            )
-            if was_hit:
-                cache_hits += 1
-            else:
-                upstream_calls += 1
-        except WeatherApiClientError as exc:
-            if exc.is_fatal:
-                raise
+        cell = _grid_cell(float(cp["latitude"]), float(cp["longitude"]), precision=precision)
+        cell_error = errors_by_cell.get(cell)
+        if cell_error is not None:
             results.append(
                 {
                     **base_entry,
                     "weather_status": "api_error",
                     "weather": None,
-                    "message": exc.message,
+                    "message": cell_error.message,
                 }
             )
             continue
 
-        matched_hour = match_forecast_hour(payload, forecast_target_dt)
+        payload = payloads_by_cell.get(cell)
+        matched_hour = match_forecast_hour(payload, forecast_target_dt) if isinstance(payload, dict) else None
         if matched_hour is None:
             results.append(
                 {
@@ -548,6 +741,17 @@ def get_route_forecast(
                 "message": None,
             }
         )
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    logger.info(
+        "Route forecast resolved (route_id=%s, offset_h=%s, checkpoints=%s, cache_hits=%s, upstream_calls=%s, elapsed_ms=%s)",
+        route_id,
+        forecast_offset_hours,
+        len(checkpoints),
+        cache_hits,
+        upstream_calls,
+        elapsed_ms,
+    )
 
     return {
         "route_id": route_id,

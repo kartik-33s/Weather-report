@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_WEATHERAPI_BASE_URL = "https://api.weatherapi.com/v1"
 DEFAULT_WEATHERAPI_TIMEOUT_SECONDS = 10
+DEFAULT_WEATHERAPI_MAX_RETRIES = 1
+TRANSIENT_HTTP_STATUS_CODES = {502, 503, 504}
 
 
 class WeatherApiClientError(Exception):
@@ -32,6 +35,7 @@ class WeatherApiClientError(Exception):
         status_code: int = 502,
         is_config_error: bool = False,
         is_fatal: bool = False,
+        is_transient: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -39,6 +43,7 @@ class WeatherApiClientError(Exception):
         self.status_code = status_code
         self.is_config_error = is_config_error
         self.is_fatal = is_fatal
+        self.is_transient = is_transient
 
 
 def _get_api_key() -> str:
@@ -119,6 +124,7 @@ def _parse_provider_error(http_status: int, raw_body: bytes) -> WeatherApiClient
         status_code=502,
         is_config_error=False,
         is_fatal=False,
+        is_transient=http_status in TRANSIENT_HTTP_STATUS_CODES,
     )
 
 
@@ -126,13 +132,18 @@ def fetch_forecast(latitude: float, longitude: float, days: int = 3) -> Dict[str
     """
     Fetch hourly forecast JSON from WeatherAPI forecast.json for (latitude, longitude).
 
-    Clamps `days` to WeatherAPI's documented [1, 14] range and never prints or logs the key.
+    Clamps `days` to WeatherAPI's documented [1, 14] range, retries transient
+    timeouts/5xx responses up to WEATHERAPI_MAX_RETRIES times, and never logs the key.
     """
     api_key = ensure_api_key()
 
     base_url = str(getattr(settings, "WEATHERAPI_BASE_URL", DEFAULT_WEATHERAPI_BASE_URL)).rstrip("/")
     timeout_seconds = float(
         getattr(settings, "WEATHERAPI_TIMEOUT_SECONDS", DEFAULT_WEATHERAPI_TIMEOUT_SECONDS)
+    )
+    max_retries = max(
+        0,
+        min(2, int(getattr(settings, "WEATHERAPI_MAX_RETRIES", DEFAULT_WEATHERAPI_MAX_RETRIES))),
     )
     clamped_days = max(1, min(14, int(days)))
 
@@ -146,34 +157,83 @@ def fetch_forecast(latitude: float, longitude: float, days: int = 3) -> Dict[str
         }
     )
     url = f"{base_url}/forecast.json?{query_params}"
-    request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
 
-    try:
-        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
-            raw_data = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        raise _parse_provider_error(exc.code, exc.read()) from exc
-    except TimeoutError as exc:
-        logger.warning("WeatherAPI forecast request timed out.")
-        raise WeatherApiClientError(
-            "WeatherAPI request timed out. Please try again shortly.",
-            error_code="TIMEOUT",
-            status_code=504,
-        ) from exc
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, TimeoutError):
-            logger.warning("WeatherAPI forecast request timed out.")
-            raise WeatherApiClientError(
+    raw_data = ""
+    last_error: WeatherApiClientError | None = None
+    for attempt in range(max_retries + 1):
+        request = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+                raw_data = response.read().decode("utf-8")
+            last_error = None
+            break
+        except urllib.error.HTTPError as exc:
+            parsed_error = _parse_provider_error(exc.code, exc.read())
+            if parsed_error.is_transient and attempt < max_retries:
+                last_error = parsed_error
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise parsed_error from exc
+        except TimeoutError as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            logger.warning(
+                "WeatherAPI forecast request timed out (attempt=%s/%s, elapsed_ms=%s).",
+                attempt + 1,
+                max_retries + 1,
+                elapsed_ms,
+            )
+            timeout_error = WeatherApiClientError(
                 "WeatherAPI request timed out. Please try again shortly.",
                 error_code="TIMEOUT",
                 status_code=504,
-            ) from exc
-        logger.warning("WeatherAPI network error occurred.")
-        raise WeatherApiClientError(
-            "Unable to reach WeatherAPI. Check server network connectivity.",
-            error_code="NETWORK_ERROR",
-            status_code=503,
-        ) from exc
+                is_transient=True,
+            )
+            if attempt < max_retries:
+                last_error = timeout_error
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise timeout_error from exc
+        except urllib.error.URLError as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            if isinstance(exc.reason, TimeoutError):
+                logger.warning(
+                    "WeatherAPI forecast request timed out (attempt=%s/%s, elapsed_ms=%s).",
+                    attempt + 1,
+                    max_retries + 1,
+                    elapsed_ms,
+                )
+                timeout_error = WeatherApiClientError(
+                    "WeatherAPI request timed out. Please try again shortly.",
+                    error_code="TIMEOUT",
+                    status_code=504,
+                    is_transient=True,
+                )
+                if attempt < max_retries:
+                    last_error = timeout_error
+                    time.sleep(0.25 * (attempt + 1))
+                    continue
+                raise timeout_error from exc
+            logger.warning(
+                "WeatherAPI network error occurred (attempt=%s/%s, elapsed_ms=%s).",
+                attempt + 1,
+                max_retries + 1,
+                elapsed_ms,
+            )
+            network_error = WeatherApiClientError(
+                "Unable to reach WeatherAPI. Check server network connectivity.",
+                error_code="NETWORK_ERROR",
+                status_code=503,
+                is_transient=True,
+            )
+            if attempt < max_retries:
+                last_error = network_error
+                time.sleep(0.25 * (attempt + 1))
+                continue
+            raise network_error from exc
+
+    if last_error is not None:
+        raise last_error
 
     try:
         parsed = json.loads(raw_data)

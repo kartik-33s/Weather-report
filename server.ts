@@ -37,19 +37,251 @@ const ETA_APPROXIMATION_NOTICE =
 const MISSING_DEPARTURE_NOTICE =
   'Departure date and time are required to calculate estimated arrival times.';
 
+const parseClampedInt = (raw: string | undefined, fallback: number, min: number, max: number): number => {
+  const parsed = Number.parseInt((raw ?? '').trim(), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+};
+
 const WEATHERAPI_BASE_URL = (process.env.WEATHERAPI_BASE_URL ?? 'https://api.weatherapi.com/v1').replace(/\/+$/, '');
-const WEATHERAPI_TIMEOUT_MS = Number.parseInt(process.env.WEATHERAPI_TIMEOUT_SECONDS ?? '10', 10) * 1000;
-const WEATHERAPI_CACHE_TTL_MS = Number.parseInt(process.env.WEATHERAPI_CACHE_TTL_SECONDS ?? '1800', 10) * 1000;
-const WEATHERAPI_MAX_FORECAST_DAYS = Math.max(
-  1,
-  Math.min(14, Number.parseInt(process.env.WEATHERAPI_MAX_FORECAST_DAYS ?? '14', 10)),
-);
+const WEATHERAPI_TIMEOUT_MS = parseClampedInt(process.env.WEATHERAPI_TIMEOUT_SECONDS, 10, 3, 30) * 1000;
+const WEATHERAPI_CACHE_TTL_MS = parseClampedInt(process.env.WEATHERAPI_CACHE_TTL_SECONDS, 1800, 0, 86400) * 1000;
+const WEATHERAPI_MAX_FORECAST_DAYS = parseClampedInt(process.env.WEATHERAPI_MAX_FORECAST_DAYS, 14, 1, 14);
+const WEATHERAPI_GRID_PRECISION = parseClampedInt(process.env.WEATHERAPI_GRID_PRECISION, 1, 0, 3);
+const WEATHERAPI_MAX_WORKERS = parseClampedInt(process.env.WEATHERAPI_MAX_WORKERS, 6, 1, 10);
+const WEATHERAPI_MAX_RETRIES = parseClampedInt(process.env.WEATHERAPI_MAX_RETRIES, 1, 0, 2);
 
 interface WeatherCacheEntry {
   expiresAt: number;
   payload: Record<string, unknown>;
 }
 const weatherCache = new Map<string, WeatherCacheEntry>();
+const weatherInflight = new Map<string, Promise<Record<string, unknown>>>();
+
+class WeatherUpstreamError extends Error {
+  readonly code: string;
+  readonly httpStatus: number;
+  readonly isFatal: boolean;
+  readonly isConfigError: boolean;
+  readonly isTransient: boolean;
+
+  constructor(
+    message: string,
+    options: { code: string; httpStatus: number; isFatal?: boolean; isConfigError?: boolean; isTransient?: boolean },
+  ) {
+    super(message);
+    this.name = 'WeatherUpstreamError';
+    this.code = options.code;
+    this.httpStatus = options.httpStatus;
+    this.isFatal = Boolean(options.isFatal);
+    this.isConfigError = Boolean(options.isConfigError);
+    this.isTransient = Boolean(options.isTransient);
+  }
+}
+
+const weatherGridCell = (lat: number, lng: number): string =>
+  `p${WEATHERAPI_GRID_PRECISION}:${lat.toFixed(WEATHERAPI_GRID_PRECISION)}:${lng.toFixed(WEATHERAPI_GRID_PRECISION)}`;
+
+const lookupCachedCellPayload = (
+  cell: string,
+  minDays: number,
+  localCache: Map<string, Record<string, unknown>>,
+): Record<string, unknown> | undefined => {
+  const now = Date.now();
+  for (let candidate = minDays; candidate <= 14; candidate += 1) {
+    const key = `${cell}:d${candidate}`;
+    const local = localCache.get(key);
+    if (local) return local;
+    const cached = weatherCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      localCache.set(key, cached.payload);
+      return cached.payload;
+    }
+  }
+  return undefined;
+};
+
+const fetchWeatherCellWithRetry = async (
+  apiKey: string,
+  lat: number,
+  lng: number,
+  reqDays: number,
+): Promise<Record<string, unknown>> => {
+  const url = new URL(`${WEATHERAPI_BASE_URL}/forecast.json`);
+  url.searchParams.set('key', apiKey);
+  url.searchParams.set('q', `${lat.toFixed(4)},${lng.toFixed(4)}`);
+  url.searchParams.set('days', String(reqDays));
+  url.searchParams.set('aqi', 'no');
+  url.searchParams.set('alerts', 'no');
+
+  let lastErr: WeatherUpstreamError | null = null;
+  for (let attempt = 0; attempt <= WEATHERAPI_MAX_RETRIES; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), WEATHERAPI_TIMEOUT_MS);
+    try {
+      const upstream = await fetch(url.toString(), { signal: controller.signal });
+      if (!upstream.ok) {
+        let providerCode: number | undefined;
+        try {
+          const errJson = (await upstream.json()) as { error?: { code?: number } };
+          providerCode = errJson?.error?.code;
+        } catch {
+          providerCode = undefined;
+        }
+        console.warn(`WeatherAPI returned HTTP ${upstream.status} (code=${providerCode ?? 'UNKNOWN'})`);
+        if (providerCode === 1002 || providerCode === 2006 || upstream.status === 401) {
+          throw new WeatherUpstreamError('WeatherAPI key is invalid or unauthorized. Verify WEATHERAPI_KEY.', {
+            code: 'INVALID_API_KEY',
+            httpStatus: 502,
+            isFatal: true,
+            isConfigError: true,
+          });
+        }
+        if (providerCode === 2007 || upstream.status === 429) {
+          throw new WeatherUpstreamError(
+            'WeatherAPI rate limit or monthly quota exceeded. Please try again later.',
+            { code: 'RATE_LIMITED', httpStatus: 429, isFatal: true },
+          );
+        }
+        if (providerCode === 2008 || providerCode === 2009 || upstream.status === 403) {
+          throw new WeatherUpstreamError('WeatherAPI access denied for this key or subscription plan.', {
+            code: 'ACCESS_DENIED',
+            httpStatus: 502,
+            isFatal: true,
+            isConfigError: true,
+          });
+        }
+        const isTransient = upstream.status === 502 || upstream.status === 503 || upstream.status === 504;
+        const err = new WeatherUpstreamError('WeatherAPI is temporarily unavailable for this checkpoint.', {
+          code: 'UPSTREAM_ERROR',
+          httpStatus: 502,
+          isTransient,
+        });
+        if (isTransient && attempt < WEATHERAPI_MAX_RETRIES) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+      return (await upstream.json()) as Record<string, unknown>;
+    } catch (err: unknown) {
+      if (err instanceof WeatherUpstreamError) {
+        if (err.isFatal || !err.isTransient || attempt >= WEATHERAPI_MAX_RETRIES) {
+          throw err;
+        }
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        continue;
+      }
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      const mapped = new WeatherUpstreamError(
+        isTimeout
+          ? 'WeatherAPI request timed out for this checkpoint.'
+          : 'Unable to reach WeatherAPI for this checkpoint.',
+        {
+          code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+          httpStatus: isTimeout ? 504 : 503,
+          isTransient: true,
+        },
+      );
+      if (attempt < WEATHERAPI_MAX_RETRIES) {
+        lastErr = mapped;
+        await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        continue;
+      }
+      throw mapped;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr ?? new WeatherUpstreamError('Unable to reach WeatherAPI for this checkpoint.', { code: 'NETWORK_ERROR', httpStatus: 503 });
+};
+
+const resolveWeatherCellsConcurrently = async (
+  apiKey: string,
+  tasks: Map<string, { lat: number; lng: number; reqDays: number }>,
+  localCache: Map<string, Record<string, unknown>>,
+): Promise<{
+  payloads: Map<string, Record<string, unknown>>;
+  errors: Map<string, WeatherUpstreamError>;
+  cacheHits: number;
+  upstreamCalls: number;
+  fatalError: WeatherUpstreamError | null;
+}> => {
+  const payloads = new Map<string, Record<string, unknown>>();
+  const errors = new Map<string, WeatherUpstreamError>();
+  const missing: Array<{ cell: string; lat: number; lng: number; reqDays: number }> = [];
+  let cacheHits = 0;
+  let upstreamCalls = 0;
+
+  for (const [cell, task] of tasks.entries()) {
+    const cached = lookupCachedCellPayload(cell, task.reqDays, localCache);
+    if (cached) {
+      payloads.set(cell, cached);
+      cacheHits += 1;
+    } else {
+      missing.push({ cell, ...task });
+    }
+  }
+
+  let fatalError: WeatherUpstreamError | null = null;
+  let nextIndex = 0;
+  const workerCount = Math.min(WEATHERAPI_MAX_WORKERS, missing.length);
+
+  const worker = async (): Promise<void> => {
+    while (nextIndex < missing.length && !fatalError) {
+      const current = missing[nextIndex];
+      nextIndex += 1;
+      const cacheKey = `${current.cell}:d${current.reqDays}`;
+      const existingInflight = weatherInflight.get(cacheKey);
+      try {
+        if (existingInflight) {
+          const shared = await existingInflight;
+          localCache.set(cacheKey, shared);
+          payloads.set(current.cell, shared);
+          cacheHits += 1;
+          continue;
+        }
+        const promise = fetchWeatherCellWithRetry(apiKey, current.lat, current.lng, current.reqDays);
+        weatherInflight.set(cacheKey, promise);
+        try {
+          const data = await promise;
+          localCache.set(cacheKey, data);
+          if (WEATHERAPI_CACHE_TTL_MS > 0) {
+            weatherCache.set(cacheKey, { expiresAt: Date.now() + WEATHERAPI_CACHE_TTL_MS, payload: data });
+          }
+          payloads.set(current.cell, data);
+          upstreamCalls += 1;
+        } finally {
+          weatherInflight.delete(cacheKey);
+        }
+      } catch (err: unknown) {
+        if (err instanceof WeatherUpstreamError) {
+          if (err.isFatal) {
+            if (!fatalError) fatalError = err;
+            return;
+          }
+          errors.set(current.cell, err);
+        } else {
+          errors.set(
+            current.cell,
+            new WeatherUpstreamError('Unable to reach WeatherAPI for this checkpoint.', {
+              code: 'NETWORK_ERROR',
+              httpStatus: 503,
+            }),
+          );
+        }
+      }
+    }
+  };
+
+  if (workerCount > 0) {
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  }
+
+  return { payloads, errors, cacheHits, upstreamCalls, fatalError };
+};
 
 interface SqliteStatement {
   get(): { ok?: number } | undefined;
@@ -368,7 +600,13 @@ function generateRouteCheckpoints(
 async function createServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json());
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=()');
+    next();
+  });
+  app.use(express.json({ limit: '1mb' }));
 
   // Phase 1 health endpoint matching the Django DRF contract: GET /api/health/
   const handleHealthCheck = (_req: Request, res: Response): void => {
@@ -848,7 +1086,7 @@ async function createServer(): Promise<void> {
     const nowMs = Date.now();
     const nowUtcDay = Math.floor(nowMs / 86400000);
     const localCache = new Map<string, Record<string, unknown>>();
-    const plannedDays = new Map<string, number>();
+    const cellTasks = new Map<string, { lat: number; lng: number; reqDays: number }>();
 
     const plans = parsedCheckpoints.map((cp) => {
       if (cp.arrival_ms === null) {
@@ -871,10 +1109,28 @@ async function createServer(): Promise<void> {
         };
       }
       const days = Math.max(1, Math.min(14, dayDelta + 1));
-      const cell = `${cp.latitude.toFixed(2)}:${cp.longitude.toFixed(2)}`;
-      plannedDays.set(cell, Math.max(plannedDays.get(cell) ?? 1, days));
+      const cell = weatherGridCell(cp.latitude, cp.longitude);
+      const existing = cellTasks.get(cell);
+      if (!existing) {
+        cellTasks.set(cell, { lat: cp.latitude, lng: cp.longitude, reqDays: days });
+      } else if (days > existing.reqDays) {
+        existing.reqDays = days;
+      }
       return { cp, daysNeeded: days, reason: null };
     });
+
+    const resolved = await resolveWeatherCellsConcurrently(apiKey, cellTasks, localCache);
+    if (resolved.fatalError) {
+      res.status(resolved.fatalError.httpStatus).json({
+        success: false,
+        route_id: routeId,
+        error: resolved.fatalError.message,
+        code: resolved.fatalError.code,
+        weather_status: resolved.fatalError.isConfigError ? 'configuration_error' : 'api_error',
+        checkpoints: [],
+      });
+      return;
+    }
 
     const results: Array<Record<string, unknown>> = [];
 
@@ -907,84 +1163,27 @@ async function createServer(): Promise<void> {
         continue;
       }
 
-      const cell = `${cp.latitude.toFixed(2)}:${cp.longitude.toFixed(2)}`;
-      const reqDays = plannedDays.get(cell) ?? daysNeeded;
-      const cacheKey = `${cell}:d${reqDays}`;
-
-      let payload: Record<string, unknown> | undefined = localCache.get(cacheKey);
-      if (!payload) {
-        const cached = weatherCache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now()) {
-          payload = cached.payload;
-          localCache.set(cacheKey, payload);
-        }
+      const cell = weatherGridCell(cp.latitude, cp.longitude);
+      const cellErr = resolved.errors.get(cell);
+      if (cellErr) {
+        results.push({
+          ...base,
+          weather_status: 'api_error',
+          weather: null,
+          message: cellErr.message,
+        });
+        continue;
       }
 
+      const payload = resolved.payloads.get(cell);
       if (!payload) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), WEATHERAPI_TIMEOUT_MS);
-        try {
-          const url = new URL(`${WEATHERAPI_BASE_URL}/forecast.json`);
-          url.searchParams.set('key', apiKey);
-          url.searchParams.set('q', `${cp.latitude.toFixed(4)},${cp.longitude.toFixed(4)}`);
-          url.searchParams.set('days', String(reqDays));
-          url.searchParams.set('aqi', 'no');
-          url.searchParams.set('alerts', 'no');
-
-          const upstream = await fetch(url.toString(), { signal: controller.signal });
-          if (!upstream.ok) {
-            let providerCode: number | undefined;
-            try {
-              const errJson = (await upstream.json()) as { error?: { code?: number } };
-              providerCode = errJson?.error?.code;
-            } catch {
-              providerCode = undefined;
-            }
-            console.warn(`WeatherAPI returned HTTP ${upstream.status} (code=${providerCode ?? 'UNKNOWN'})`);
-            if (providerCode === 1002 || providerCode === 2006 || upstream.status === 401) {
-              res.status(502).json({
-                success: false,
-                route_id: routeId,
-                error: 'WeatherAPI key is invalid or unauthorized. Verify WEATHERAPI_KEY.',
-                code: 'INVALID_API_KEY',
-                weather_status: 'configuration_error',
-                checkpoints: [],
-              });
-              return;
-            }
-            if (providerCode === 2007 || upstream.status === 429) {
-              res.status(429).json({
-                success: false,
-                route_id: routeId,
-                error: 'WeatherAPI rate limit or monthly quota exceeded. Please try again later.',
-                code: 'RATE_LIMITED',
-                weather_status: 'api_error',
-                checkpoints: [],
-              });
-              return;
-            }
-            results.push({
-              ...base,
-              weather_status: 'api_error',
-              weather: null,
-              message: 'WeatherAPI is temporarily unavailable for this checkpoint.',
-            });
-            continue;
-          }
-          payload = (await upstream.json()) as Record<string, unknown>;
-          localCache.set(cacheKey, payload);
-          weatherCache.set(cacheKey, { expiresAt: Date.now() + WEATHERAPI_CACHE_TTL_MS, payload });
-        } catch {
-          results.push({
-            ...base,
-            weather_status: 'api_error',
-            weather: null,
-            message: 'Unable to reach WeatherAPI for this checkpoint.',
-          });
-          continue;
-        } finally {
-          clearTimeout(timer);
-        }
+        results.push({
+          ...base,
+          weather_status: 'api_error',
+          weather: null,
+          message: 'Unable to reach WeatherAPI for this checkpoint.',
+        });
+        continue;
       }
 
       const forecastObj = payload.forecast as { forecastday?: Array<{ hour?: Array<Record<string, unknown>> }> } | undefined;
@@ -1088,24 +1287,6 @@ async function createServer(): Promise<void> {
   app.post('/api/weather/route/', handleRouteWeather);
 
   // Cloud preview handler for POST /api/weather/route-forecast/ (mirrors Django RouteForecastView).
-  const lookupSufficientCachedForecast = (
-    cell: string,
-    minDays: number,
-    localCache: Map<string, Record<string, unknown>>,
-  ): Record<string, unknown> | undefined => {
-    const now = Date.now();
-    for (let candidate = minDays; candidate <= 14; candidate += 1) {
-      const key = `${cell}:d${candidate}`;
-      const local = localCache.get(key);
-      if (local) return local;
-      const cached = weatherCache.get(key);
-      if (cached && cached.expiresAt > now) {
-        localCache.set(key, cached.payload);
-        return cached.payload;
-      }
-    }
-    return undefined;
-  };
 
   const handleRouteForecast = async (req: Request, res: Response): Promise<void> => {
     const body = req.body as {
@@ -1262,9 +1443,35 @@ async function createServer(): Promise<void> {
     }
 
     const localCache = new Map<string, Record<string, unknown>>();
+    const cellTasks = new Map<string, { lat: number; lng: number; reqDays: number }>();
+    if (daysNeeded !== null && prefetchDays !== null) {
+      for (const cp of parsedCheckpoints) {
+        const cell = weatherGridCell(cp.latitude, cp.longitude);
+        if (!cellTasks.has(cell)) {
+          cellTasks.set(cell, { lat: cp.latitude, lng: cp.longitude, reqDays: prefetchDays });
+        }
+      }
+    }
+
+    const resolved = await resolveWeatherCellsConcurrently(apiKey, cellTasks, localCache);
+    if (resolved.fatalError) {
+      res.status(resolved.fatalError.httpStatus).json({
+        success: false,
+        route_id: routeId,
+        error: resolved.fatalError.message,
+        code: resolved.fatalError.code,
+        weather_status: resolved.fatalError.isConfigError ? 'configuration_error' : 'api_error',
+        checkpoints: [],
+      });
+      return;
+    }
+
     const results: Array<Record<string, unknown>> = [];
-    let cacheHits = 0;
-    let upstreamCalls = 0;
+    const cacheHits =
+      daysNeeded !== null && prefetchDays !== null
+        ? resolved.cacheHits + Math.max(0, parsedCheckpoints.length - cellTasks.size)
+        : 0;
+    const upstreamCalls = resolved.upstreamCalls;
 
     for (const cp of parsedCheckpoints) {
       const base = {
@@ -1286,77 +1493,27 @@ async function createServer(): Promise<void> {
         continue;
       }
 
-      const cell = `${cp.latitude.toFixed(2)}:${cp.longitude.toFixed(2)}`;
-      let payload = lookupSufficientCachedForecast(cell, prefetchDays, localCache);
-      if (payload) {
-        cacheHits += 1;
-      } else {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), WEATHERAPI_TIMEOUT_MS);
-        try {
-          const url = new URL(`${WEATHERAPI_BASE_URL}/forecast.json`);
-          url.searchParams.set('key', apiKey);
-          url.searchParams.set('q', `${cp.latitude.toFixed(4)},${cp.longitude.toFixed(4)}`);
-          url.searchParams.set('days', String(prefetchDays));
-          url.searchParams.set('aqi', 'no');
-          url.searchParams.set('alerts', 'no');
+      const cell = weatherGridCell(cp.latitude, cp.longitude);
+      const cellErr = resolved.errors.get(cell);
+      if (cellErr) {
+        results.push({
+          ...base,
+          weather_status: 'api_error',
+          weather: null,
+          message: cellErr.message,
+        });
+        continue;
+      }
 
-          const upstream = await fetch(url.toString(), { signal: controller.signal });
-          if (!upstream.ok) {
-            let providerCode: number | undefined;
-            try {
-              const errJson = (await upstream.json()) as { error?: { code?: number } };
-              providerCode = errJson?.error?.code;
-            } catch {
-              providerCode = undefined;
-            }
-            console.warn(`WeatherAPI forecast returned HTTP ${upstream.status} (code=${providerCode ?? 'UNKNOWN'})`);
-            if (providerCode === 1002 || providerCode === 2006 || upstream.status === 401) {
-              res.status(502).json({
-                success: false,
-                route_id: routeId,
-                error: 'WeatherAPI key is invalid or unauthorized. Verify WEATHERAPI_KEY.',
-                code: 'INVALID_API_KEY',
-                weather_status: 'configuration_error',
-                checkpoints: [],
-              });
-              return;
-            }
-            if (providerCode === 2007 || upstream.status === 429) {
-              res.status(429).json({
-                success: false,
-                route_id: routeId,
-                error: 'WeatherAPI rate limit or monthly quota exceeded. Please try again later.',
-                code: 'RATE_LIMITED',
-                weather_status: 'api_error',
-                checkpoints: [],
-              });
-              return;
-            }
-            results.push({
-              ...base,
-              weather_status: 'api_error',
-              weather: null,
-              message: 'WeatherAPI is temporarily unavailable for this checkpoint.',
-            });
-            continue;
-          }
-          payload = (await upstream.json()) as Record<string, unknown>;
-          const cacheKey = `${cell}:d${prefetchDays}`;
-          localCache.set(cacheKey, payload);
-          weatherCache.set(cacheKey, { expiresAt: Date.now() + WEATHERAPI_CACHE_TTL_MS, payload });
-          upstreamCalls += 1;
-        } catch {
-          results.push({
-            ...base,
-            weather_status: 'api_error',
-            weather: null,
-            message: 'Unable to reach WeatherAPI for this checkpoint.',
-          });
-          continue;
-        } finally {
-          clearTimeout(timer);
-        }
+      const payload = resolved.payloads.get(cell);
+      if (!payload) {
+        results.push({
+          ...base,
+          weather_status: 'api_error',
+          weather: null,
+          message: 'Unable to reach WeatherAPI for this checkpoint.',
+        });
+        continue;
       }
 
       const forecastObj = payload.forecast as { forecastday?: Array<{ hour?: Array<Record<string, unknown>> }> } | undefined;

@@ -619,6 +619,7 @@ export function RoutePlannerPage() {
     }
 
     const reqId = ++forecastCounterRef.current;
+    const abortController = new AbortController();
     const timer = window.setTimeout(() => {
       void (async () => {
         setIsLoadingForecast(true);
@@ -627,20 +628,23 @@ export function RoutePlannerPage() {
 
         let forecastEntry = cachedForecast;
         if (!forecastEntry) {
-          const resp = await fetchRouteForecast({
-            route_id: selectedRouteId,
-            departure_datetime: departureIso,
-            forecast_offset_hours: forecastOffsetHours,
-            checkpoints: selectedCpSet.checkpoints.map((cp) => ({
-              checkpoint_id: cp.checkpoint_id,
-              latitude: cp.latitude,
-              longitude: cp.longitude,
-              distance_from_start_miles: cp.distance_from_origin_miles,
-              estimated_arrival_time: cp.estimated_arrival_time,
-            })),
-          });
+          const resp = await fetchRouteForecast(
+            {
+              route_id: selectedRouteId,
+              departure_datetime: departureIso,
+              forecast_offset_hours: forecastOffsetHours,
+              checkpoints: selectedCpSet.checkpoints.map((cp) => ({
+                checkpoint_id: cp.checkpoint_id,
+                latitude: cp.latitude,
+                longitude: cp.longitude,
+                distance_from_start_miles: cp.distance_from_origin_miles,
+                estimated_arrival_time: cp.estimated_arrival_time,
+              })),
+            },
+            abortController.signal,
+          );
 
-          if (reqId !== forecastCounterRef.current) {
+          if (reqId !== forecastCounterRef.current || resp.errorCode === 'CANCELED') {
             return;
           }
 
@@ -724,7 +728,10 @@ export function RoutePlannerPage() {
       })();
     }, cachedForecast ? 0 : 200);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      abortController.abort();
+    };
   }, [
     checkpointsByRoute,
     clearForecastState,

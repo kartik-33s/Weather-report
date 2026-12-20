@@ -33,6 +33,17 @@ def parse_csv(value: str | None, default: List[str] | None = None) -> List[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def parse_int(value: str | None, default: int, min_val: int, max_val: int) -> int:
+    """Safely parse and clamp an integer environment variable."""
+    if value is None or not value.strip():
+        return default
+    try:
+        parsed = int(value.strip())
+    except ValueError:
+        return default
+    return max(min_val, min(max_val, parsed))
+
+
 SECRET_KEY = os.getenv("SECRET_KEY", "")
 DEBUG = parse_bool(os.getenv("DEBUG"), default=False)
 ALLOWED_HOSTS = parse_csv(os.getenv("ALLOWED_HOSTS"), default=["localhost", "127.0.0.1"])
@@ -150,11 +161,29 @@ CACHES = {
 
 # External API keys & service configuration (server-side only; never expose to frontend)
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
+GOOGLE_ROUTES_TIMEOUT_SECONDS = parse_int(
+    os.getenv("GOOGLE_ROUTES_TIMEOUT_SECONDS"), default=12, min_val=3, max_val=30
+)
 WEATHERAPI_KEY = os.getenv("WEATHERAPI_KEY", "")
 WEATHERAPI_BASE_URL = os.getenv("WEATHERAPI_BASE_URL", "https://api.weatherapi.com/v1")
-WEATHERAPI_TIMEOUT_SECONDS = int(os.getenv("WEATHERAPI_TIMEOUT_SECONDS", "10"))
-WEATHERAPI_CACHE_TTL_SECONDS = int(os.getenv("WEATHERAPI_CACHE_TTL_SECONDS", "1800"))
-WEATHERAPI_MAX_FORECAST_DAYS = int(os.getenv("WEATHERAPI_MAX_FORECAST_DAYS", "14"))
+WEATHERAPI_TIMEOUT_SECONDS = parse_int(
+    os.getenv("WEATHERAPI_TIMEOUT_SECONDS"), default=10, min_val=3, max_val=30
+)
+WEATHERAPI_CACHE_TTL_SECONDS = parse_int(
+    os.getenv("WEATHERAPI_CACHE_TTL_SECONDS"), default=1800, min_val=0, max_val=86400
+)
+WEATHERAPI_MAX_FORECAST_DAYS = parse_int(
+    os.getenv("WEATHERAPI_MAX_FORECAST_DAYS"), default=14, min_val=1, max_val=14
+)
+WEATHERAPI_GRID_PRECISION = parse_int(
+    os.getenv("WEATHERAPI_GRID_PRECISION"), default=1, min_val=0, max_val=3
+)
+WEATHERAPI_MAX_WORKERS = parse_int(
+    os.getenv("WEATHERAPI_MAX_WORKERS"), default=6, min_val=1, max_val=10
+)
+WEATHERAPI_MAX_RETRIES = parse_int(
+    os.getenv("WEATHERAPI_MAX_RETRIES"), default=1, min_val=0, max_val=2
+)
 
 # Structured logging
 LOGGING = {

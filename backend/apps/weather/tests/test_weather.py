@@ -149,6 +149,40 @@ class WeatherApiClientTests(SimpleTestCase):
         self.assertEqual(ctx.exception.status_code, 503)
         self.assertTrue(ctx.exception.is_config_error)
 
+    @override_settings(WEATHERAPI_MAX_RETRIES=1)
+    def test_transient_timeout_retries_once_and_succeeds(self) -> None:
+        base_dt = datetime(2026, 12, 20, 8, 0, tzinfo=IST)
+        sample_payload = _make_forecast_payload(base_dt, hours_count=2)
+
+        with patch("apps.weather.services.weatherapi_client.time.sleep") as mock_sleep:
+            with patch(
+                "apps.weather.services.weatherapi_client.urllib.request.urlopen",
+                side_effect=[TimeoutError("transient timeout"), _make_mock_response(sample_payload)],
+            ) as mock_open:
+                result = fetch_forecast(32.1109, 76.5363, days=1)
+
+        self.assertEqual(mock_open.call_count, 2)
+        mock_sleep.assert_called_once()
+        self.assertIn("forecast", result)
+
+    @override_settings(WEATHERAPI_MAX_RETRIES=2)
+    def test_rate_limit_429_does_not_retry(self) -> None:
+        err_body = BytesIO(json.dumps({"error": {"code": 2007, "message": "Quota exceeded"}}).encode())
+        http_err = urllib.error.HTTPError("https://api.weatherapi.com", 429, "Too Many Requests", {}, err_body)
+
+        with patch(
+            "apps.weather.services.weatherapi_client.urllib.request.urlopen",
+            side_effect=http_err,
+        ) as mock_open:
+            with self.assertRaises(WeatherApiClientError) as ctx:
+                fetch_forecast(32.1109, 76.5363, days=1)
+
+        self.assertEqual(mock_open.call_count, 1)
+        self.assertEqual(ctx.exception.error_code, "RATE_LIMITED")
+        self.assertEqual(ctx.exception.status_code, 429)
+        self.assertTrue(ctx.exception.is_fatal)
+        self.assertNotIn(FAKE_SECRET_KEY, ctx.exception.message)
+
 
 @override_settings(WEATHERAPI_KEY=FAKE_SECRET_KEY, WEATHERAPI_MAX_FORECAST_DAYS=14)
 class WeatherServiceAndApiTests(SimpleTestCase):

@@ -9,18 +9,21 @@ import type {
   RouteWeatherRequest,
 } from '@/types/weather';
 
+const WEATHER_REQUEST_TIMEOUT_MS = 45000;
+
 /**
  * Call backend POST /api/weather/route/ via Axios.
  * Never calls WeatherAPI directly from the browser so WEATHERAPI_KEY remains server-side.
  */
 export async function fetchRouteWeather(
   request: RouteWeatherRequest,
+  signal?: AbortSignal,
 ): Promise<RouteWeatherFetchResult> {
   try {
     const response = await apiClient.post<RouteWeatherApiResponse>(
       '/api/weather/route/',
       request,
-      { timeout: 25000 },
+      { timeout: WEATHER_REQUEST_TIMEOUT_MS, signal },
     );
     const data = response.data;
 
@@ -35,6 +38,19 @@ export async function fetchRouteWeather(
       httpStatus: response.status,
     };
   } catch (error: unknown) {
+    if (axios.isCancel(error)) {
+      return {
+        success: false,
+        routeId: request.route_id,
+        summary: null,
+        checkpoints: [],
+        errorStatus: null,
+        errorMessage: null,
+        errorCode: 'CANCELED',
+        httpStatus: null,
+      };
+    }
+
     if (axios.isAxiosError<RouteWeatherApiResponse>(error)) {
       const body = error.response?.data;
       const fallbackMessage =
@@ -75,12 +91,13 @@ export async function fetchRouteWeather(
  */
 export async function fetchRouteForecast(
   request: RouteForecastRequest,
+  signal?: AbortSignal,
 ): Promise<RouteForecastFetchResult> {
   try {
     const response = await apiClient.post<RouteForecastApiResponse>(
       '/api/weather/route-forecast/',
       request,
-      { timeout: 25000 },
+      { timeout: WEATHER_REQUEST_TIMEOUT_MS, signal },
     );
     const data = response.data;
 
@@ -100,6 +117,24 @@ export async function fetchRouteForecast(
       httpStatus: response.status,
     };
   } catch (error: unknown) {
+    if (axios.isCancel(error)) {
+      return {
+        success: false,
+        routeId: request.route_id,
+        departureDatetime: request.departure_datetime,
+        forecastOffsetHours: request.forecast_offset_hours,
+        forecastTime: null,
+        cacheHits: 0,
+        upstreamCalls: 0,
+        summary: null,
+        checkpoints: [],
+        errorStatus: null,
+        errorMessage: null,
+        errorCode: 'CANCELED',
+        httpStatus: null,
+      };
+    }
+
     if (axios.isAxiosError<RouteForecastApiResponse>(error)) {
       const body = error.response?.data;
       const fallbackMessage =

@@ -242,8 +242,11 @@ def compute_routes(
         },
     )
 
+    timeout_seconds = float(
+        getattr(settings, "GOOGLE_ROUTES_TIMEOUT_SECONDS", GOOGLE_ROUTES_TIMEOUT_SECONDS)
+    )
     try:
-        with urllib.request.urlopen(request, timeout=GOOGLE_ROUTES_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
             raw_data = response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         raise _parse_google_error(exc.code, exc.read()) from exc
