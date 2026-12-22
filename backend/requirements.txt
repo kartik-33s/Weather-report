@@ -5,3 +5,6 @@ django-cors-headers>=4.7,<5.0
 
 # Environment
 python-dotenv>=1.1,<2.0
+
+# Production Server
+gunicorn>=23.0,<24.0
